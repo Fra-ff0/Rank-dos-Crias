@@ -1,8 +1,8 @@
-# SPEC.md — Rank dos Crias (Mobile-First PWA)
+# SPEC.md — RESENHOMETRO (Mobile-First PWA)
 
 ## 1. Visão Geral e Stack
 
-**Rank dos Crias** é uma aplicação web progressiva (**PWA**) mobile-first para grupos de amigos competirem e ranquearem piadas em tempo real por meio de voto livre contínuo, com travas automáticas no servidor contra spam e manipulação.
+**RESENHOMETRO** é uma aplicação web progressiva (**PWA**) mobile-first para grupos de amigos competirem e ranquearem piadas em tempo real por meio de voto livre contínuo, com travas automáticas no servidor contra spam e manipulação.
 
 **Stack:**
 * **Frontend:** Next.js (App Router) + TypeScript + Tailwind CSS + Framer Motion (animações fluidas de reordenação do ranking) + Lucide Icons.
@@ -76,7 +76,7 @@ CREATE TABLE seasons (
 -- 3. Configurações globais gerenciadas pelo Painel ADM (linha única id = 1)
 CREATE TABLE app_settings (
   id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  group_name TEXT NOT NULL DEFAULT 'Rank dos Crias',
+  group_name TEXT NOT NULL DEFAULT 'RESENHOMETRO',
   invite_code TEXT NOT NULL,
   weights_json JSONB NOT NULL DEFAULT '[
     {"key": "excelente", "label": "Excelente", "value": 3, "color": "#10B981"},
@@ -140,7 +140,7 @@ CREATE INDEX idx_votes_cooldown ON votes(voter_id, target_id, created_at DESC) W
    * Login rápido via Google OAuth (ou E-mail com Magic Link).
    * Primeiro acesso pede Código de Convite, nome de exibição e upload opcional de foto (corte circular + compressão client-side para máx. `256x256px`).
 2. **Ranking Principal (`/` — Aba 1)**
-   * **Cabeçalho fixo compacto:** "Rank dos Crias", nome da temporada ativa e atalho para o Painel ADM (apenas ADMs). Banner fixo quando `voting_locked = true`.
+   * **Cabeçalho fixo compacto:** "RESENHOMETRO", nome da temporada ativa e atalho para o Painel ADM (apenas ADMs). Banner fixo quando `voting_locked = true`.
    * **Lista horizontal de participantes:** `[Posição] [Foto Circular] [Nome + Cooldown individual opcional] [Pontuação Total]`.
      * Destaque dourado/coroa para o `#1` e selo bem-humorado (`Lanterna`) para o último lugar.
    * **Fluxo de Voto (2 Toques):**
@@ -158,7 +158,7 @@ CREATE INDEX idx_votes_cooldown ON votes(voter_id, target_id, created_at DESC) W
 
 ## 5. Requisitos de PWA (Android + iOS)
 
-* **`manifest.json`:** `name: "Rank dos Crias"`, `short_name: "Rank Crias"`, `display: "standalone"`, ícones `192x192` e `512x512` (`any` e `maskable`).
+* **`manifest.json`:** `name: "RESENHOMETRO"`, `short_name: "RESENHOMETRO"`, `display: "standalone"`, ícones `192x192` e `512x512` (`any` e `maskable`).
 * **Meta tags iOS Safari:** `apple-mobile-web-app-capable="yes"`, `apple-mobile-web-app-status-bar-style="black-translucent"`, `apple-touch-icon` (`180x180`), `viewport-fit=cover` e espaçamento com `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)`.
 * **Interação tátil:** `touch-action: manipulation` nos botões de voto (sem atraso de 300ms e sem zoom por toque duplo no iOS).
 * **Instalação guiada:** Botão "Instalar App" via `beforeinstallprompt` no Android e banner educativo dispensável para iOS Safari fora do modo `standalone`.

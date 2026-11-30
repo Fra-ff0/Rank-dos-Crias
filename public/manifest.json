@@ -1,6 +1,6 @@
 {
-  "name": "Rank dos Crias",
-  "short_name": "Rank Crias",
+  "name": "RESENHOMETRO",
+  "short_name": "RESENHOMETRO",
   "description": "Ranking em tempo real de piadas do grupo com travas anti-manipulação.",
   "start_url": "/",
   "scope": "/",

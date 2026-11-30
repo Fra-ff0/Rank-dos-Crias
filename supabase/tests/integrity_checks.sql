@@ -1,5 +1,5 @@
 -- ============================================================================
--- integrity_checks.sql — Bateria transacional de validação (Rank dos Crias)
+-- integrity_checks.sql — Bateria transacional de validação (RESENHOMETRO)
 -- Execute no SQL Editor do Supabase após 0001_initial_schema.sql.
 -- Roda inteiramente dentro de BEGIN ... ROLLBACK sem alterar dados reais.
 -- ============================================================================

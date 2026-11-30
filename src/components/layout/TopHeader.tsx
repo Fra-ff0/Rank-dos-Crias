@@ -14,7 +14,7 @@ interface TopHeaderProps {
 }
 
 export function TopHeader({
-  groupName = "Rank dos Crias",
+  groupName = "RESENHOMETRO",
   seasonName = "Temporada 1",
   votingLocked = false,
   showAdminShortcut = false,

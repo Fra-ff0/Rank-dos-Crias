@@ -1,35 +1,59 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Crown, Loader2, Mail } from "lucide-react";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { AlertCircle, Crown, Eye, EyeOff, Loader2, Lock, LogIn, Mail, UserPlus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+
+type AuthMode = "login" | "signup";
 
 interface LoginFormProps {
   initialError?: string;
 }
 
+function translateAuthError(rawMessage: string): string {
+  const lower = rawMessage.toLowerCase();
+  if (lower.includes("invalid login credentials")) {
+    return "E-mail ou senha incorretos.";
+  }
+  if (lower.includes("user already registered")) {
+    return "Esse e-mail já tem conta. Use a aba Entrar.";
+  }
+  if (lower.includes("password should be at least")) {
+    return "A senha precisa ter pelo menos 6 caracteres.";
+  }
+  if (lower.includes("email not confirmed")) {
+    return "Confirme seu e-mail antes de entrar (ou desative 'Confirm email' no Supabase).";
+  }
+  if (lower.includes("rate limit")) {
+    return "Limite de envio de e-mails atingido. Use Entrar com senha ou Google.";
+  }
+  if (lower.includes("unable to validate email")) {
+    return "Digite um endereço de e-mail válido.";
+  }
+  return rawMessage || "Não foi possível concluir o acesso. Tente novamente.";
+}
+
 export function LoginForm({ initialError }: LoginFormProps) {
+  const router = useRouter();
+
+  const [mode, setMode] = useState<AuthMode>("login");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+
   const [loadingGoogle, setLoadingGoogle] = useState(false);
   const [loadingEmail, setLoadingEmail] = useState(false);
-  const [sentToEmail, setSentToEmail] = useState<string | null>(null);
-  const [resendCooldown, setResendCooldown] = useState(0);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(
     initialError === "auth_failed"
       ? "Não foi possível validar o acesso. Tente entrar novamente."
       : null
   );
 
-  useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = setInterval(() => {
-      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [resendCooldown]);
-
   async function handleGoogleLogin() {
     setErrorMsg(null);
+    setInfoMsg(null);
     setLoadingGoogle(true);
     try {
       const supabase = createClient();
@@ -40,7 +64,7 @@ export function LoginForm({ initialError }: LoginFormProps) {
         },
       });
       if (error) {
-        setErrorMsg("Login com Google indisponível no momento. Use o link por e-mail.");
+        setErrorMsg("Login com Google indisponível no momento. Use E-mail e senha.");
         setLoadingGoogle(false);
       }
     } catch {
@@ -49,33 +73,64 @@ export function LoginForm({ initialError }: LoginFormProps) {
     }
   }
 
-  async function handleMagicLink(e: React.FormEvent) {
+  async function handlePasswordAuth(e: React.FormEvent) {
     e.preventDefault();
-    const trimmed = email.trim().toLowerCase();
-    if (!trimmed || !trimmed.includes("@")) {
+    const trimmedEmail = email.trim().toLowerCase();
+
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
       setErrorMsg("Digite um e-mail válido.");
+      return;
+    }
+    if (password.length < 6) {
+      setErrorMsg("A senha precisa ter pelo menos 6 caracteres.");
       return;
     }
 
     setErrorMsg(null);
+    setInfoMsg(null);
     setLoadingEmail(true);
+
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.signInWithOtp({
-        email: trimmed,
-        options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback`,
-        },
-      });
-      if (error) {
-        setErrorMsg(error.message || "Não foi possível enviar o link mágico.");
-      } else {
-        setSentToEmail(trimmed);
-        setResendCooldown(45);
+
+      if (mode === "login") {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: trimmedEmail,
+          password,
+        });
+        if (error) {
+          setErrorMsg(translateAuthError(error.message));
+          setLoadingEmail(false);
+          return;
+        }
+        router.replace("/");
+        router.refresh();
+        return;
       }
+
+      const { data, error } = await supabase.auth.signUp({
+        email: trimmedEmail,
+        password,
+      });
+
+      if (error) {
+        setErrorMsg(translateAuthError(error.message));
+        setLoadingEmail(false);
+        return;
+      }
+
+      if (data.session) {
+        router.replace("/onboarding");
+        router.refresh();
+        return;
+      }
+
+      setInfoMsg(
+        "Conta criada, mas a confirmação por e-mail ainda está ativa no Supabase. Desative 'Confirm email' em Authentication → Providers → Email ou confirme pelo link enviado."
+      );
+      setLoadingEmail(false);
     } catch {
-      setErrorMsg("Falha ao enviar o link mágico. Tente novamente.");
-    } finally {
+      setErrorMsg("Falha ao conectar. Tente novamente.");
       setLoadingEmail(false);
     }
   }
@@ -84,17 +139,53 @@ export function LoginForm({ initialError }: LoginFormProps) {
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5 py-8 pt-safe pb-safe">
-      <div className="mb-8 flex flex-col items-center text-center">
+      <div className="mb-7 flex flex-col items-center text-center">
         <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-3xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-400 shadow-lg shadow-emerald-950/40">
           <Crown className="h-8 w-8" aria-hidden="true" />
         </div>
-        <h1 className="text-2xl font-bold tracking-tight text-zinc-50">Rank dos Crias</h1>
+        <h1 className="text-2xl font-bold tracking-wider text-zinc-50">RESENHOMETRO</h1>
         <p className="mt-1.5 text-sm text-zinc-400">
           Entre para votar nas piadas do grupo em tempo real.
         </p>
       </div>
 
       <div className="space-y-4 rounded-3xl border border-white/10 bg-zinc-900/75 p-5 backdrop-blur-xl">
+        {/* Abas Entrar / Criar conta */}
+        <div className="grid grid-cols-2 gap-2 rounded-2xl border border-white/8 bg-zinc-950/70 p-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setMode("login");
+              setErrorMsg(null);
+              setInfoMsg(null);
+            }}
+            className={`min-h-11 cursor-pointer rounded-xl text-xs font-semibold transition-colors ${
+              mode === "login"
+                ? "bg-emerald-500 text-zinc-950"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Entrar
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setMode("signup");
+              setErrorMsg(null);
+              setInfoMsg(null);
+            }}
+            className={`min-h-11 cursor-pointer rounded-xl text-xs font-semibold transition-colors ${
+              mode === "signup"
+                ? "bg-emerald-500 text-zinc-950"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Criar conta
+          </button>
+        </div>
+
         {errorMsg && (
           <div
             role="alert"
@@ -105,11 +196,97 @@ export function LoginForm({ initialError }: LoginFormProps) {
           </div>
         )}
 
+        {infoMsg && (
+          <div
+            role="status"
+            className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200"
+          >
+            {infoMsg}
+          </div>
+        )}
+
+        <form onSubmit={handlePasswordAuth} className="space-y-3">
+          <div className="space-y-1.5">
+            <label htmlFor="auth-email" className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+              <Mail className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              <span>E-mail</span>
+            </label>
+            <input
+              id="auth-email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="seu@email.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={busy}
+              required
+              className="min-h-12 w-full rounded-2xl border border-white/10 bg-zinc-950/80 px-4 text-base text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-400/60 focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="auth-password" className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+              <Lock className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+              <span>Senha</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="auth-password"
+                type={showPassword ? "text" : "password"}
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                placeholder="Mínimo 6 caracteres"
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={busy}
+                required
+                className="min-h-12 min-w-0 flex-1 rounded-2xl border border-white/10 bg-zinc-950/80 px-4 text-base text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-400/60 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                className="flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={busy}
+            className="flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 text-sm font-bold text-zinc-950 transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {loadingEmail ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : mode === "login" ? (
+              <LogIn className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <UserPlus className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{mode === "login" ? "Entrar" : "Criar conta e continuar"}</span>
+          </button>
+        </form>
+
+        <div className="relative flex items-center py-1">
+          <div className="grow border-t border-white/10" />
+          <span className="mx-3 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            ou continue com
+          </span>
+          <div className="grow border-t border-white/10" />
+        </div>
+
         <button
           type="button"
           onClick={handleGoogleLogin}
           disabled={busy}
-          className="flex min-h-12 w-full cursor-pointer items-center justify-center gap-3 rounded-2xl bg-zinc-50 px-4 text-sm font-semibold text-zinc-950 transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex min-h-12 w-full cursor-pointer items-center justify-center gap-3 rounded-2xl border border-white/15 bg-zinc-50 px-4 text-sm font-semibold text-zinc-950 transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {loadingGoogle ? (
             <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
@@ -135,70 +312,6 @@ export function LoginForm({ initialError }: LoginFormProps) {
           )}
           <span>Continuar com Google</span>
         </button>
-
-        <div className="relative flex items-center py-1">
-          <div className="grow border-t border-white/10" />
-          <span className="mx-3 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            ou por e-mail
-          </span>
-          <div className="grow border-t border-white/10" />
-        </div>
-
-        {sentToEmail ? (
-          <div className="space-y-3 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-4 text-center">
-            <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-400" aria-hidden="true" />
-            <div>
-              <p className="text-sm font-semibold text-emerald-200">Link mágico enviado!</p>
-              <p className="mt-1 text-xs leading-relaxed text-zinc-300">
-                Abra o e-mail enviado para <strong className="text-zinc-100">{sentToEmail}</strong>{" "}
-                neste celular para entrar automaticamente.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={resendCooldown > 0 || busy}
-              onClick={handleMagicLink}
-              className="min-h-11 w-full cursor-pointer rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {resendCooldown > 0
-                ? `Reenviar em ${resendCooldown}s`
-                : "Enviar outro link"}
-            </button>
-          </div>
-        ) : (
-          <form onSubmit={handleMagicLink} className="space-y-3">
-            <div>
-              <label htmlFor="magic-email" className="sr-only">
-                Seu e-mail
-              </label>
-              <input
-                id="magic-email"
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                placeholder="seu@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                disabled={busy}
-                required
-                className="min-h-12 w-full rounded-2xl border border-white/10 bg-zinc-950/80 px-4 text-base text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-400/60 focus:outline-none"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={busy}
-              className="flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-500/20 px-4 text-sm font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/30 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {loadingEmail ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Mail className="h-4 w-4" aria-hidden="true" />
-              )}
-              <span>Enviar link mágico</span>
-            </button>
-          </form>
-        )}
       </div>
     </div>
   );

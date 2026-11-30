@@ -27,7 +27,7 @@ export function PwaInstallBanner() {
 
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-zinc-100">
-                  Instale o Rank dos Crias na tela inicial
+                  Instale o RESENHOMETRO na tela inicial
                 </p>
 
                 {showAndroidPrompt ? (

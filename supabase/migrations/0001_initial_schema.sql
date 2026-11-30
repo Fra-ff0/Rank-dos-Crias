@@ -1,5 +1,5 @@
 -- ============================================================================
--- 0001_initial_schema.sql — Rank dos Crias (Supabase / PostgreSQL)
+-- 0001_initial_schema.sql — RESENHOMETRO (Supabase / PostgreSQL)
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -36,7 +36,7 @@ CREATE UNIQUE INDEX uq_seasons_single_active
 -- 1.3 Configurações globais (linha única id = 1; invite_code restrito a ADMs)
 CREATE TABLE public.app_settings (
   id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  group_name TEXT NOT NULL DEFAULT 'Rank dos Crias',
+  group_name TEXT NOT NULL DEFAULT 'RESENHOMETRO',
   invite_code TEXT NOT NULL CHECK (char_length(trim(invite_code)) >= 4),
   weights_json JSONB NOT NULL DEFAULT '[
     {"key": "excelente", "label": "Excelente", "value": 3, "color": "#10B981"},
@@ -823,7 +823,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.profiles;
 
 -- Seed idempotente inicial (troque 'CRIAS2026' no Painel ADM após o primeiro acesso)
 INSERT INTO public.app_settings (id, group_name, invite_code)
-VALUES (1, 'Rank dos Crias', 'CRIAS2026')
+VALUES (1, 'RESENHOMETRO', 'CRIAS2026')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.seasons (name, is_active)

@@ -1,7 +1,7 @@
 import type { LeaderboardEntry } from "@/types/database";
 
 /**
- * Ordenação oficial do Rank dos Crias (espelha get_season_leaderboard no PostgreSQL):
+ * Ordenação oficial do RESENHOMETRO (espelha get_season_leaderboard no PostgreSQL):
  * 1. Maior pontuação acumulada na temporada atual
  * 2. Maior quantidade de notas máximas recebidas
  * 3. Menor quantidade de notas mínimas recebidas

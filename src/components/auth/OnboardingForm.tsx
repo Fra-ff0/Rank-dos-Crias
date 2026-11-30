@@ -144,7 +144,7 @@ export function OnboardingForm({
       <div className="mb-6 text-center">
         <h1 className="text-2xl font-bold tracking-tight text-zinc-50">Entrar no grupo</h1>
         <p className="mt-1 text-sm text-zinc-400">
-          Digite o código de convite e escolha como os crias vão te ver.
+          Digite o código de convite e escolha como a galera vai te ver.
         </p>
       </div>
 
@@ -251,7 +251,7 @@ export function OnboardingForm({
           ) : (
             <Check className="h-5 w-5" aria-hidden="true" />
           )}
-          <span>Entrar no Rank</span>
+          <span>Entrar no RESENHOMETRO</span>
         </button>
 
         <button

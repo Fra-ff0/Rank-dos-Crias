@@ -18,15 +18,15 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Rank dos Crias",
+  title: "RESENHOMETRO",
   description:
     "Ranking em tempo real de piadas do grupo com travas anti-manipulação no servidor.",
-  applicationName: "Rank dos Crias",
+  applicationName: "RESENHOMETRO",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Rank Crias",
+    title: "RESENHOMETRO",
   },
   other: {
     "apple-mobile-web-app-capable": "yes",

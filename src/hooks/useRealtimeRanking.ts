@@ -50,7 +50,7 @@ export function useRealtimeRanking({ onSyncNeeded }: UseRealtimeRankingOptions) 
       if (!isMounted) return;
 
       const channel = supabase
-        .channel("rank-crias-live")
+        .channel("resenhometro-live")
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "votes" },

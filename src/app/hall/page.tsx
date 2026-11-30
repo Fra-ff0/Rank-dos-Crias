@@ -43,7 +43,7 @@ async function loadHallData() {
 
   const settings = settingsRes.data ?? {
     id: 1,
-    group_name: "Rank dos Crias",
+    group_name: "RESENHOMETRO",
     weights_json: DEFAULT_WEIGHTS,
     cooldown_seconds: 180,
     daily_extreme_limit: 0,

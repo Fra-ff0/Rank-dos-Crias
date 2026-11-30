@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
-const DISMISS_KEY = "rank_crias_pwa_dismissed_v1";
+const DISMISS_KEY = "resenhometro_pwa_dismissed_v1";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -28,10 +28,10 @@ function getStandaloneSnapshot(): boolean {
 function subscribeStorage(callback: () => void) {
   if (typeof window === "undefined") return () => {};
   window.addEventListener("storage", callback);
-  window.addEventListener("rank-crias-pwa-dismiss", callback);
+  window.addEventListener("resenhometro-pwa-dismiss", callback);
   return () => {
     window.removeEventListener("storage", callback);
-    window.removeEventListener("rank-crias-pwa-dismiss", callback);
+    window.removeEventListener("resenhometro-pwa-dismiss", callback);
   };
 }
 
@@ -103,7 +103,7 @@ export function usePwaInstall() {
   const dismiss = useCallback(() => {
     try {
       window.localStorage.setItem(DISMISS_KEY, "1");
-      window.dispatchEvent(new Event("rank-crias-pwa-dismiss"));
+      window.dispatchEvent(new Event("resenhometro-pwa-dismiss"));
     } catch {
       // Silencioso em navegação privada restritiva
     }
