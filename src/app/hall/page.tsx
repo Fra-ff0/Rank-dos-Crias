@@ -1,0 +1,82 @@
+import { redirect } from "next/navigation";
+import { HallOfFameClient } from "@/components/hall/HallOfFameClient";
+import { createClient } from "@/lib/supabase/server";
+import { DEFAULT_WEIGHTS } from "@/types/database";
+
+export const dynamic = "force-dynamic";
+
+async function loadHallData() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    redirect("/login");
+  }
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("*")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (!profile) {
+    redirect("/onboarding");
+  }
+
+  if (!profile.is_active) {
+    redirect("/onboarding?suspended=1");
+  }
+
+  const serverNowIso = new Date().toISOString();
+
+  const [settingsRes, activeSeasonRes, closedSeasonsRes] = await Promise.all([
+    supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
+    supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
+    supabase
+      .from("seasons")
+      .select("*")
+      .eq("is_active", false)
+      .order("ended_at", { ascending: false }),
+  ]);
+
+  const settings = settingsRes.data ?? {
+    id: 1,
+    group_name: "Rank dos Crias",
+    weights_json: DEFAULT_WEIGHTS,
+    cooldown_seconds: 180,
+    daily_extreme_limit: 0,
+    voting_locked: false,
+    updated_at: serverNowIso,
+  };
+
+  const activeSeason = activeSeasonRes.data ?? {
+    id: 1,
+    name: "Temporada 1",
+    is_active: true,
+    started_at: serverNowIso,
+    ended_at: null,
+    final_standings_json: null,
+  };
+
+  return {
+    profile,
+    activeSeason,
+    settings,
+    closedSeasons: closedSeasonsRes.data ?? [],
+  };
+}
+
+export default async function HallPage() {
+  const data = await loadHallData();
+
+  return (
+    <HallOfFameClient
+      currentUserProfile={data.profile}
+      initialActiveSeason={data.activeSeason}
+      initialSettings={data.settings}
+      initialClosedSeasons={data.closedSeasons}
+    />
+  );
+}

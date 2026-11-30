@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #09090b;
+  --bg-surface: rgba(24, 24, 27, 0.78);
+  --bg-surface-solid: #141418;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+
+  /* Cores semânticas padrão das 5 notas (SPEC §2.1) */
+  --score-excelente: #10b981;
+  --score-muito-boa: #84cc16;
+  --score-ok: #94a3b8;
+  --score-ruim: #f59e0b;
+  --score-pessimo: #ef4444;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  overscroll-behavior-y: contain;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Elimina atraso de 300ms e zoom acidental por duplo toque no iOS e Android */
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.mb-safe {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
