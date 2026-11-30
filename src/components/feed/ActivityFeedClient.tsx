@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Activity, AlertCircle, CheckCircle2, Loader2, ShieldAlert, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useRealtimeRanking } from "@/hooks/useRealtimeRanking";
 import { parseRpcError } from "@/lib/errors";
 import { triggerHaptic } from "@/lib/haptic";
@@ -28,12 +29,6 @@ function getFallbackColorByValue(value: number): string {
   if (value === 0) return "#94A3B8";
   if (value > -3) return "#F59E0B";
   return "#EF4444";
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
 }
 
 export function ActivityFeedClient({
@@ -267,20 +262,12 @@ export function ActivityFeedClient({
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-zinc-800">
-                      {voter?.avatar_url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={voter.avatar_url}
-                          alt={voterName}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <span className="text-[11px] font-bold text-zinc-200">
-                          {getInitials(voterName)}
-                        </span>
-                      )}
-                    </div>
+                    <UserAvatar
+                      src={voter?.avatar_url}
+                      name={voterName}
+                      sizeClassName="h-10 w-10"
+                      textClassName="text-[11px] font-bold text-zinc-200"
+                    />
 
                     <div className="min-w-0">
                       <p className="text-sm leading-snug text-zinc-200">

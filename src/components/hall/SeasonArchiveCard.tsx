@@ -3,16 +3,11 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Award, Calendar, ChevronDown, Crown, Flame, Medal } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import type { LeaderboardEntry, Season } from "@/types/database";
 
 interface SeasonArchiveCardProps {
   season: Season;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
 }
 
 function formatDateBr(iso: string | null): string {
@@ -60,20 +55,11 @@ function PodiumBadge({ entry, position }: { entry: LeaderboardEntry; position: n
           <Icon className={`h-4 w-4 ${styles.iconColor}`} aria-label={styles.label} />
         </div>
 
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-zinc-800">
-          {entry.avatar_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={entry.avatar_url}
-              alt={entry.name}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <span className="text-xs font-bold text-zinc-200">
-              {getInitials(entry.name)}
-            </span>
-          )}
-        </div>
+        <UserAvatar
+          src={entry.avatar_url}
+          name={entry.name}
+          sizeClassName="h-10 w-10"
+        />
 
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-zinc-50">{entry.name}</p>

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Lock, X } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import type { LeaderboardEntry, VoteWeight } from "@/types/database";
 
 interface VoteBottomSheetProps {
@@ -62,20 +63,12 @@ export function VoteBottomSheet({
 
             <div className="mb-4 flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-zinc-800">
-                  {target.avatar_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={target.avatar_url}
-                      alt={target.name}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-sm font-bold text-zinc-200">
-                      {target.name.slice(0, 2).toUpperCase()}
-                    </span>
-                  )}
-                </div>
+                <UserAvatar
+                  src={target.avatar_url}
+                  name={target.name}
+                  sizeClassName="h-12 w-12"
+                  textClassName="text-sm font-bold text-zinc-200"
+                />
                 <div className="min-w-0">
                   <h2
                     id="vote-sheet-title"

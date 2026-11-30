@@ -2,6 +2,7 @@
 
 import { motion } from "framer-motion";
 import { BarChart3, Clock, Crown, Flame } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import { formatRemainingSeconds } from "@/lib/errors";
 import type { LeaderboardEntry } from "@/types/database";
 
@@ -13,12 +14,6 @@ interface ParticipantRowProps {
   cooldownSeconds: number;
   isPulsing: boolean;
   onSelect: (entry: LeaderboardEntry) => void;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
 }
 
 export function ParticipantRow({
@@ -61,28 +56,18 @@ export function ParticipantRow({
         </div>
 
         {/* Avatar circular */}
-        <div
-          className={`relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border ${
+        <UserAvatar
+          src={entry.avatar_url}
+          name={entry.name}
+          sizeClassName="h-11 w-11"
+          borderClassName={
             isLeader
               ? "border-amber-400/60 bg-amber-500/15"
               : isSelf
                 ? "border-emerald-400/50 bg-emerald-500/15"
                 : "border-white/15 bg-zinc-800"
-          }`}
-        >
-          {entry.avatar_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={entry.avatar_url}
-              alt={entry.name}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <span className="text-xs font-bold tracking-wide text-zinc-200">
-              {getInitials(entry.name)}
-            </span>
-          )}
-        </div>
+          }
+        />
 
         {/* Nome + Badges */}
         <div className="min-w-0">

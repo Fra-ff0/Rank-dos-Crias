@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useRealtimeRanking } from "@/hooks/useRealtimeRanking";
 import { parseRpcError } from "@/lib/errors";
 import { triggerHaptic } from "@/lib/haptic";
@@ -62,12 +63,6 @@ function toEditableWeights(weights: VoteWeight[]): EditableWeight[] {
     valueInput: String(w.value),
     color: w.color,
   }));
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
 }
 
 export function AdminPanelClient({
@@ -704,20 +699,12 @@ export function AdminPanelClient({
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-zinc-800">
-                            {member.avatar_url ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={member.avatar_url}
-                                alt={member.name}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <span className="text-[11px] font-bold text-zinc-200">
-                                {getInitials(member.name)}
-                              </span>
-                            )}
-                          </div>
+                          <UserAvatar
+                            src={member.avatar_url}
+                            name={member.name}
+                            sizeClassName="h-10 w-10"
+                            textClassName="text-[11px] font-bold text-zinc-200"
+                          />
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold text-zinc-100">
                               {member.name}
