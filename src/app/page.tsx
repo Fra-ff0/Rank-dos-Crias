@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { RankingClient } from "@/components/ranking/RankingClient";
 import { createClient } from "@/lib/supabase/server";
-import { DEFAULT_WEIGHTS } from "@/types/database";
+import { DEFAULT_WEIGHTS, type MySeasonStats } from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -15,12 +15,16 @@ async function loadInitialRankingData() {
     redirect("/login");
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("id", user.id)
-    .maybeSingle();
+  const nowMs = Date.now();
+  const serverNowIso = new Date(nowMs).toISOString();
 
+  const [profileRes, settingsRes, seasonRes] = await Promise.all([
+    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
+    supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
+  ]);
+
+  const profile = profileRes.data;
   if (!profile) {
     redirect("/onboarding");
   }
@@ -28,14 +32,6 @@ async function loadInitialRankingData() {
   if (!profile.is_active) {
     redirect("/onboarding?suspended=1");
   }
-
-  const nowMs = Date.now();
-  const serverNowIso = new Date(nowMs).toISOString();
-
-  const [settingsRes, seasonRes] = await Promise.all([
-    supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
-    supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
-  ]);
 
   const settings = settingsRes.data ?? {
     id: 1,
@@ -60,22 +56,24 @@ async function loadInitialRankingData() {
     nowMs - Math.max(settings.cooldown_seconds, 60) * 1000
   ).toISOString();
 
-  const [leaderboardRes, recentVotesRes, castCountRes] = await Promise.all([
-    supabase.rpc("get_season_leaderboard", { p_season_id: season.id }),
-    supabase
-      .from("votes")
-      .select("target_id, created_at")
-      .eq("voter_id", profile.id)
-      .eq("is_revoked", false)
-      .gte("created_at", lookbackIso)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("votes")
-      .select("id", { count: "exact", head: true })
-      .eq("season_id", season.id)
-      .eq("voter_id", profile.id)
-      .eq("is_revoked", false),
-  ]);
+  const [leaderboardRes, recentVotesRes, castCountRes, myStatsRes] =
+    await Promise.all([
+      supabase.rpc("get_season_leaderboard", { p_season_id: season.id }),
+      supabase
+        .from("votes")
+        .select("target_id, created_at")
+        .eq("voter_id", profile.id)
+        .eq("is_revoked", false)
+        .gte("created_at", lookbackIso)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("votes")
+        .select("id", { count: "exact", head: true })
+        .eq("season_id", season.id)
+        .eq("voter_id", profile.id)
+        .eq("is_revoked", false),
+      supabase.rpc("get_my_season_stats", { p_season_id: season.id }),
+    ]);
 
   return {
     profile,
@@ -84,6 +82,7 @@ async function loadInitialRankingData() {
     leaderboard: leaderboardRes.data ?? [],
     recentVotes: recentVotesRes.data ?? [],
     votesCastCount: castCountRes.count ?? 0,
+    myStats: (myStatsRes.data ?? null) as MySeasonStats | null,
     serverNowIso,
   };
 }
@@ -99,6 +98,7 @@ export default async function HomePage() {
       initialLeaderboard={data.leaderboard}
       initialMyRecentVotes={data.recentVotes}
       initialVotesCastCount={data.votesCastCount}
+      initialMyStats={data.myStats}
       initialServerNow={data.serverNowIso}
     />
   );

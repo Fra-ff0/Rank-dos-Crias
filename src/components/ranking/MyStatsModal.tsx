@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -9,25 +9,35 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  Flame,
   Loader2,
   LogOut,
   Pencil,
   Shield,
+  Sparkles,
   ThumbsDown,
   ThumbsUp,
   User,
   X,
 } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import { compressAvatarToBlob } from "@/lib/avatar";
 import { triggerHaptic } from "@/lib/haptic";
 import { createClient } from "@/lib/supabase/client";
-import type { LeaderboardEntry, Profile } from "@/types/database";
+import type {
+  LeaderboardEntry,
+  MySeasonStats,
+  Profile,
+  VoteWeight,
+} from "@/types/database";
 
 interface MyStatsModalProps {
   open: boolean;
   profile: Profile;
   entry: LeaderboardEntry | null;
   votesCastCount: number;
+  weights: VoteWeight[];
+  stats: MySeasonStats | null;
   onClose: () => void;
   onProfileUpdated?: (updated: Profile) => void;
 }
@@ -43,6 +53,8 @@ export function MyStatsModal({
   profile,
   entry,
   votesCastCount,
+  weights,
+  stats,
   onClose,
   onProfileUpdated,
 }: MyStatsModalProps) {
@@ -70,6 +82,24 @@ export function MyStatsModal({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
+
+  const weightColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const w of weights) {
+      map.set(w.key, w.color);
+    }
+    return map;
+  }, [weights]);
+
+  const distributionRows = useMemo(() => {
+    const items = stats?.distribution ?? [];
+    const maxCount = items.reduce((acc, item) => Math.max(acc, item.count), 0);
+    return items.map((item) => ({
+      ...item,
+      color: weightColorMap.get(item.weight_key) ?? "#94A3B8",
+      pct: maxCount > 0 ? Math.max(10, Math.round((item.count / maxCount) * 100)) : 0,
+    }));
+  }, [stats?.distribution, weightColorMap]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -194,7 +224,7 @@ export function MyStatsModal({
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
             transition={{ type: "spring", stiffness: 380, damping: 34 }}
-            className="relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border-t border-x border-white/12 bg-zinc-900/95 px-5 pt-3 pb-6 pb-safe backdrop-blur-2xl"
+            className="relative z-10 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border-t border-x border-white/12 bg-zinc-900/95 px-5 pt-3 pb-6 pb-safe backdrop-blur-2xl"
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
 
@@ -254,10 +284,7 @@ export function MyStatsModal({
                 <p className="mt-1.5 tabular-nums text-xl font-bold text-zinc-50">
                   #{entry?.rank_position ?? "-"} ·{" "}
                   <span className="text-emerald-300">
-                    {entry && entry.total_score > 0
-                      ? `+${entry.total_score}`
-                      : (entry?.total_score ?? 0)}{" "}
-                    pts
+                    {entry?.total_score ?? 0} pts
                   </span>
                 </p>
               </div>
@@ -292,6 +319,98 @@ export function MyStatsModal({
                 </p>
               </div>
             </div>
+
+            {/* Rivalidades: Fã #1 e Hater #1 */}
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/8 p-3">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Seu Fã #1</span>
+                </div>
+                {stats?.top_fan ? (
+                  <div className="mt-2 flex items-center gap-2">
+                    <UserAvatar
+                      src={stats.top_fan.avatar_url}
+                      name={stats.top_fan.name}
+                      sizeClassName="h-8 w-8"
+                      textClassName="text-[10px] font-bold text-zinc-200"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-zinc-100">
+                        {stats.top_fan.name}
+                      </p>
+                      <p className="tabular-nums text-[10px] text-emerald-300/90">
+                        +{stats.top_fan.total_points} pts ({stats.top_fan.extreme_count} máx)
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[11px] text-zinc-500">Sem votos ainda</p>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-red-500/20 bg-red-500/8 p-3">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-red-300">
+                  <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Seu Hater #1</span>
+                </div>
+                {stats?.top_hater ? (
+                  <div className="mt-2 flex items-center gap-2">
+                    <UserAvatar
+                      src={stats.top_hater.avatar_url}
+                      name={stats.top_hater.name}
+                      sizeClassName="h-8 w-8"
+                      textClassName="text-[10px] font-bold text-zinc-200"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-zinc-100">
+                        {stats.top_hater.name}
+                      </p>
+                      <p className="tabular-nums text-[10px] text-red-300/90">
+                        {stats.top_hater.total_points} pts ({stats.top_hater.extreme_count} mín)
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[11px] text-zinc-500">Sem haters ainda</p>
+                )}
+              </div>
+            </div>
+
+            {/* Distribuição das notas recebidas */}
+            {distributionRows.length > 0 && (
+              <div className="mt-3 space-y-2 rounded-2xl border border-white/10 bg-zinc-950/75 p-3.5">
+                <p className="text-xs font-semibold text-zinc-200">
+                  Notas que você recebeu
+                </p>
+                <div className="space-y-1.5">
+                  {distributionRows.map((row) => (
+                    <div key={`${row.weight_key}-${row.value}`} className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-zinc-300">
+                          {row.label}{" "}
+                          <span className="tabular-nums text-zinc-500">
+                            ({row.value > 0 ? `+${row.value}` : row.value})
+                          </span>
+                        </span>
+                        <span className="tabular-nums font-semibold text-zinc-200">
+                          {row.count}×
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/8">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${row.pct}%`,
+                            backgroundColor: row.color,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Editor colapsável de nome e avatar */}
             <div className="mt-4">

@@ -73,6 +73,7 @@ CREATE TABLE public.votes (
   label TEXT NOT NULL,
   value INT NOT NULL,
   extreme_type TEXT CHECK (extreme_type IN ('max', 'min')),
+  note TEXT CHECK (note IS NULL OR char_length(trim(note)) <= 80),
   is_revoked BOOLEAN NOT NULL DEFAULT FALSE,
   revoked_by UUID REFERENCES public.profiles(id),
   revoked_reason TEXT CHECK (revoked_reason IN ('self_undo', 'adm_moderation')),
@@ -392,9 +393,11 @@ END;
 $$;
 
 -- 4.3 Registrar voto com TODAS as travas de integridade no banco
+DROP FUNCTION IF EXISTS public.cast_vote(UUID, TEXT);
 CREATE OR REPLACE FUNCTION public.cast_vote(
   p_target_id UUID,
-  p_weight_key TEXT
+  p_weight_key TEXT,
+  p_note TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -415,6 +418,7 @@ DECLARE
   v_elapsed NUMERIC;
   v_remaining INT;
   v_today_extremes INT;
+  v_note TEXT;
   v_vote public.votes;
   v_now TIMESTAMPTZ := NOW();
 BEGIN
@@ -521,10 +525,12 @@ BEGIN
     END IF;
   END IF;
 
+  v_note := NULLIF(left(trim(coalesce(p_note, '')), 80), '');
+
   INSERT INTO public.votes (
-    season_id, voter_id, target_id, weight_key, label, value, extreme_type, created_at
+    season_id, voter_id, target_id, weight_key, label, value, extreme_type, note, created_at
   ) VALUES (
-    v_season_id, v_voter_id, p_target_id, p_weight_key, v_label, v_value, v_extreme_type, v_now
+    v_season_id, v_voter_id, p_target_id, p_weight_key, v_label, v_value, v_extreme_type, v_note, v_now
   )
   RETURNING * INTO v_vote;
 
@@ -715,6 +721,109 @@ BEGIN
 END;
 $$;
 
+-- 4.7 Estatísticas pessoais + Rivalidades (Fã #1, Hater #1, distribuição e cota diária usada)
+CREATE OR REPLACE FUNCTION public.get_my_season_stats(p_season_id INT DEFAULT NULL)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_season_id INT;
+  v_top_fan JSONB;
+  v_top_hater JSONB;
+  v_distribution JSONB;
+  v_today_extremes INT := 0;
+BEGIN
+  IF v_uid IS NULL OR NOT public.is_active_member() THEN
+    RAISE EXCEPTION 'UNAUTHORIZED_MEMBER';
+  END IF;
+
+  IF p_season_id IS NULL THEN
+    SELECT id INTO v_season_id FROM public.seasons WHERE is_active = TRUE LIMIT 1;
+  ELSE
+    v_season_id := p_season_id;
+  END IF;
+
+  SELECT to_jsonb(sub) INTO v_top_fan
+  FROM (
+    SELECT
+      p.id AS profile_id,
+      p.name,
+      p.avatar_url,
+      COUNT(*) FILTER (WHERE v.extreme_type = 'max')::INT AS extreme_count,
+      COALESCE(SUM(v.value), 0)::INT AS total_points
+    FROM public.votes v
+    JOIN public.profiles p ON p.id = v.voter_id
+    WHERE v.season_id = v_season_id
+      AND v.target_id = v_uid
+      AND v.is_revoked = FALSE
+      AND p.is_active = TRUE
+    GROUP BY p.id, p.name, p.avatar_url
+    HAVING COUNT(*) FILTER (WHERE v.extreme_type = 'max') > 0 OR SUM(v.value) > 0
+    ORDER BY
+      COUNT(*) FILTER (WHERE v.extreme_type = 'max') DESC,
+      SUM(v.value) DESC,
+      LOWER(p.name) ASC
+    LIMIT 1
+  ) sub;
+
+  SELECT to_jsonb(sub) INTO v_top_hater
+  FROM (
+    SELECT
+      p.id AS profile_id,
+      p.name,
+      p.avatar_url,
+      COUNT(*) FILTER (WHERE v.extreme_type = 'min')::INT AS extreme_count,
+      COALESCE(SUM(v.value), 0)::INT AS total_points
+    FROM public.votes v
+    JOIN public.profiles p ON p.id = v.voter_id
+    WHERE v.season_id = v_season_id
+      AND v.target_id = v_uid
+      AND v.is_revoked = FALSE
+      AND p.is_active = TRUE
+    GROUP BY p.id, p.name, p.avatar_url
+    HAVING COUNT(*) FILTER (WHERE v.extreme_type = 'min') > 0 OR SUM(v.value) < 0
+    ORDER BY
+      COUNT(*) FILTER (WHERE v.extreme_type = 'min') DESC,
+      SUM(v.value) ASC,
+      LOWER(p.name) ASC
+    LIMIT 1
+  ) sub;
+
+  SELECT COALESCE(jsonb_agg(to_jsonb(dist) ORDER BY dist.value DESC, dist.label ASC), '[]'::jsonb)
+  INTO v_distribution
+  FROM (
+    SELECT
+      v.weight_key,
+      MAX(v.label) AS label,
+      v.value,
+      COUNT(*)::INT AS count
+    FROM public.votes v
+    WHERE v.season_id = v_season_id
+      AND v.target_id = v_uid
+      AND v.is_revoked = FALSE
+    GROUP BY v.weight_key, v.value
+  ) dist;
+
+  SELECT COUNT(*)::INT INTO v_today_extremes
+  FROM public.votes v
+  WHERE v.voter_id = v_uid
+    AND v.is_revoked = FALSE
+    AND v.extreme_type IS NOT NULL
+    AND (v.created_at AT TIME ZONE 'America/Sao_Paulo')::date = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date;
+
+  RETURN jsonb_build_object(
+    'top_fan', v_top_fan,
+    'top_hater', v_top_hater,
+    'distribution', v_distribution,
+    'today_extremes_used', v_today_extremes
+  );
+END;
+$$;
+
 -- ----------------------------------------------------------------------------
 -- 5. ROW LEVEL SECURITY (RLS) E PERMISSÕES
 -- ----------------------------------------------------------------------------
@@ -780,17 +889,19 @@ GRANT SELECT ON public.votes TO authenticated;
 -- Permissões explícitas nas RPCs
 REVOKE ALL ON FUNCTION public.complete_onboarding_with_invite(TEXT, TEXT, TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.get_season_leaderboard(INT) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.cast_vote(UUID, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.cast_vote(UUID, TEXT, TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.undo_own_vote(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.adm_revoke_vote(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.adm_close_season(TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_my_season_stats(INT) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION public.complete_onboarding_with_invite(TEXT, TEXT, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_season_leaderboard(INT) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.cast_vote(UUID, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.cast_vote(UUID, TEXT, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.undo_own_vote(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.adm_revoke_vote(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.adm_close_season(TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_my_season_stats(INT) TO authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 6. STORAGE (AVATARES) + REALTIME + SEED INICIAL

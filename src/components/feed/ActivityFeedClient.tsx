@@ -1,8 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Activity, AlertCircle, CheckCircle2, Loader2, ShieldAlert, Trash2, X } from "lucide-react";
+import {
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  MessageSquareQuote,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+  X,
+} from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useRealtimeRanking } from "@/hooks/useRealtimeRanking";
@@ -48,7 +58,11 @@ export function ActivityFeedClient({
 
   const [pendingRevokeVote, setPendingRevokeVote] = useState<Vote | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
   const [banner, setBanner] = useState<{ type: "error" | "success"; text: string } | null>(null);
+
+  const pullStartYRef = useRef<number | null>(null);
 
   const isModerator =
     currentUserProfile.role === "adm" || currentUserProfile.role === "co_adm";
@@ -96,6 +110,41 @@ export function ActivityFeedClient({
 
   const { status: realtimeStatus } = useRealtimeRanking({ onSyncNeeded: syncFeed });
 
+  const handleManualRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    triggerHaptic(12);
+    try {
+      await syncFeed();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshing, syncFeed]);
+
+  function handleTouchStart(e: React.TouchEvent) {
+    if (window.scrollY <= 0 && e.touches.length === 1) {
+      pullStartYRef.current = e.touches[0].clientY;
+    } else {
+      pullStartYRef.current = null;
+    }
+  }
+
+  function handleTouchMove(e: React.TouchEvent) {
+    if (pullStartYRef.current === null || window.scrollY > 0) return;
+    const delta = e.touches[0].clientY - pullStartYRef.current;
+    if (delta > 0) {
+      setPullDistance(Math.min(72, Math.round(delta * 0.45)));
+    }
+  }
+
+  function handleTouchEnd() {
+    if (pullDistance >= 52) {
+      void handleManualRefresh();
+    }
+    pullStartYRef.current = null;
+    setPullDistance(0);
+  }
+
   const profileMap = useMemo(() => {
     const map = new Map<string, Profile>();
     for (const p of profiles) {
@@ -124,7 +173,6 @@ export function ActivityFeedClient({
     setRevokingId(vote.id);
     triggerHaptic(20);
 
-    // Atualização otimista
     setVotes((prev) =>
       prev.map((item) =>
         item.id === vote.id
@@ -160,9 +208,26 @@ export function ActivityFeedClient({
       showAdminShortcut={isModerator}
       realtimeStatus={realtimeStatus}
     >
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
+      <div
+        className="space-y-4"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        {pullDistance > 14 && (
+          <div className="flex items-center justify-center gap-2 py-1 text-xs font-medium text-emerald-300">
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${pullDistance >= 52 ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            <span>
+              {pullDistance >= 52 ? "Solte para atualizar" : "Puxe para atualizar"}
+            </span>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
             <h2 className="text-lg font-bold tracking-tight text-zinc-50">
               Feed Público
             </h2>
@@ -170,12 +235,27 @@ export function ActivityFeedClient({
               Últimos votos da {season.name} em tempo real
             </p>
           </div>
-          {isModerator && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
-              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-              Moderação ativa
-            </span>
-          )}
+
+          <div className="flex shrink-0 items-center gap-2">
+            {isModerator && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                Moderação
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={refreshing}
+              aria-label="Atualizar feed"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 active:scale-95 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin text-emerald-400" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </div>
 
         {/* Filtros táteis */}
@@ -255,13 +335,13 @@ export function ActivityFeedClient({
               return (
                 <li
                   key={vote.id}
-                  className={`flex items-center justify-between gap-3 rounded-3xl border px-3.5 py-3 transition-opacity ${
+                  className={`flex items-start justify-between gap-3 rounded-3xl border px-3.5 py-3 transition-opacity ${
                     vote.is_revoked
                       ? "border-white/5 bg-zinc-950/60 opacity-55"
                       : "border-white/10 bg-zinc-900/75"
                   }`}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex min-w-0 items-start gap-3">
                     <UserAvatar
                       src={voter?.avatar_url}
                       name={voterName}
@@ -291,6 +371,16 @@ export function ActivityFeedClient({
                           {targetName}
                         </strong>
                       </p>
+
+                      {vote.note && (
+                        <p className="mt-1.5 inline-flex max-w-full items-start gap-1.5 rounded-xl border border-white/8 bg-zinc-950/70 px-2.5 py-1.5 text-xs text-zinc-300">
+                          <MessageSquareQuote
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400"
+                            aria-hidden="true"
+                          />
+                          <span className="break-words">“{vote.note}”</span>
+                        </p>
+                      )}
 
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
                         <span>{vote.label}</span>
@@ -329,7 +419,7 @@ export function ActivityFeedClient({
         )}
       </div>
 
-      {/* Gaveta de confirmação de anulação (1 toque -> confirmação) */}
+      {/* Gaveta de confirmação de anulação */}
       <AnimatePresence>
         {pendingRevokeVote && (
           <div

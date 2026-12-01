@@ -15,12 +15,21 @@ async function loadHallData() {
     redirect("/login");
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("id", user.id)
-    .maybeSingle();
+  const serverNowIso = new Date().toISOString();
 
+  const [profileRes, settingsRes, activeSeasonRes, closedSeasonsRes] =
+    await Promise.all([
+      supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+      supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
+      supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
+      supabase
+        .from("seasons")
+        .select("*")
+        .eq("is_active", false)
+        .order("ended_at", { ascending: false }),
+    ]);
+
+  const profile = profileRes.data;
   if (!profile) {
     redirect("/onboarding");
   }
@@ -28,18 +37,6 @@ async function loadHallData() {
   if (!profile.is_active) {
     redirect("/onboarding?suspended=1");
   }
-
-  const serverNowIso = new Date().toISOString();
-
-  const [settingsRes, activeSeasonRes, closedSeasonsRes] = await Promise.all([
-    supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
-    supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
-    supabase
-      .from("seasons")
-      .select("*")
-      .eq("is_active", false)
-      .order("ended_at", { ascending: false }),
-  ]);
 
   const settings = settingsRes.data ?? {
     id: 1,

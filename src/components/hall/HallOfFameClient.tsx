@@ -96,7 +96,11 @@ export function HallOfFameClient({
         ) : (
           <div className="space-y-4">
             {closedSeasons.map((season) => (
-              <SeasonArchiveCard key={season.id} season={season} />
+              <SeasonArchiveCard
+                key={season.id}
+                season={season}
+                groupName={settings.group_name}
+              />
             ))}
           </div>
         )}

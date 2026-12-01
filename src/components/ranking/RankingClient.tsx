@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
-import { AlertCircle, KeyRound, Users } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Crown,
+  KeyRound,
+  RefreshCw,
+  Share2,
+  Users,
+} from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { MyStatsModal } from "@/components/ranking/MyStatsModal";
 import { ParticipantRow } from "@/components/ranking/ParticipantRow";
@@ -13,10 +21,12 @@ import { useRealtimeRanking } from "@/hooks/useRealtimeRanking";
 import { formatRemainingSeconds, parseRpcError } from "@/lib/errors";
 import { triggerHaptic } from "@/lib/haptic";
 import { sortLeaderboard } from "@/lib/ranking";
+import { shareRankingCard } from "@/lib/shareCard";
 import { createClient } from "@/lib/supabase/client";
 import type {
   CastVoteResponse,
   LeaderboardEntry,
+  MySeasonStats,
   Profile,
   PublicAppSettings,
   Season,
@@ -30,6 +40,7 @@ interface RankingClientProps {
   initialLeaderboard: LeaderboardEntry[];
   initialMyRecentVotes: RecentVoteTiming[];
   initialVotesCastCount: number;
+  initialMyStats: MySeasonStats | null;
   initialServerNow: string;
 }
 
@@ -39,6 +50,7 @@ interface ActivePendingVote {
   previousScore: number;
   deltaMax: number;
   deltaMin: number;
+  isExtreme: boolean;
   realVoteId: string | null;
   undoRequestedEarly: boolean;
   settled: boolean;
@@ -51,6 +63,7 @@ export function RankingClient({
   initialLeaderboard,
   initialMyRecentVotes,
   initialVotesCastCount,
+  initialMyStats,
   initialServerNow,
 }: RankingClientProps) {
   const [myProfile, setMyProfile] = useState<Profile>(currentUserProfile);
@@ -60,17 +73,32 @@ export function RankingClient({
     sortLeaderboard(initialLeaderboard)
   );
   const [votesCastCount, setVotesCastCount] = useState<number>(initialVotesCastCount);
+  const [myStats, setMyStats] = useState<MySeasonStats | null>(initialMyStats);
+  const [todayExtremesUsed, setTodayExtremesUsed] = useState<number>(
+    initialMyStats?.today_extremes_used ?? 0
+  );
 
   const [selectedTarget, setSelectedTarget] = useState<LeaderboardEntry | null>(null);
   const [statsModalOpen, setStatsModalOpen] = useState(false);
   const [pulsingTargetId, setPulsingTargetId] = useState<string | null>(null);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [leaderBannerName, setLeaderBannerName] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
 
   const activeVoteRef = useRef<ActivePendingVote | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const leaderTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pullStartYRef = useRef<number | null>(null);
+
+  const initialLeaderId = sortLeaderboard(initialLeaderboard)[0]?.profile_id ?? null;
+  const previousLeaderIdRef = useRef<string | null>(initialLeaderId);
 
   const {
     rehydrateFromVotes,
@@ -90,6 +118,31 @@ export function RankingClient({
     errorTimerRef.current = setTimeout(() => {
       setFeedbackError(null);
     }, 3500);
+  }, []);
+
+  const showStatusNotice = useCallback((message: string) => {
+    setStatusNotice(message);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => {
+      setStatusNotice(null);
+    }, 3000);
+  }, []);
+
+  const checkLeaderTransition = useCallback((sorted: LeaderboardEntry[]) => {
+    const top = sorted[0];
+    if (!top) return;
+
+    const prevId = previousLeaderIdRef.current;
+    previousLeaderIdRef.current = top.profile_id;
+
+    if (prevId && top.profile_id !== prevId && top.total_score > 0) {
+      triggerHaptic([20, 40, 25]);
+      setLeaderBannerName(top.name);
+      if (leaderTimerRef.current) clearTimeout(leaderTimerRef.current);
+      leaderTimerRef.current = setTimeout(() => {
+        setLeaderBannerName(null);
+      }, 3600);
+    }
   }, []);
 
   const triggerScorePulse = useCallback((targetId: string) => {
@@ -129,7 +182,7 @@ export function RankingClient({
       Date.now() - Math.max(nextSettings.cooldown_seconds, 60) * 1000
     ).toISOString();
 
-    const [lbRes, recentVotesRes, castCountRes] = await Promise.all([
+    const [lbRes, recentVotesRes, castCountRes, statsRes] = await Promise.all([
       supabase.rpc("get_season_leaderboard", { p_season_id: nextSeason.id }),
       supabase
         .from("votes")
@@ -144,10 +197,13 @@ export function RankingClient({
         .eq("season_id", nextSeason.id)
         .eq("voter_id", currentUserProfile.id)
         .eq("is_revoked", false),
+      supabase.rpc("get_my_season_stats", { p_season_id: nextSeason.id }),
     ]);
 
     if (lbRes.data) {
-      setLeaderboard(sortLeaderboard(lbRes.data));
+      const sorted = sortLeaderboard(lbRes.data);
+      setLeaderboard(sorted);
+      checkLeaderTransition(sorted);
     }
     if (recentVotesRes.data) {
       rehydrateFromVotes(
@@ -159,7 +215,18 @@ export function RankingClient({
     if (typeof castCountRes.count === "number") {
       setVotesCastCount(castCountRes.count);
     }
-  }, [currentUserProfile.id, rehydrateFromVotes, season, settings]);
+    if (statsRes.data) {
+      const parsedStats = statsRes.data as unknown as MySeasonStats;
+      setMyStats(parsedStats);
+      setTodayExtremesUsed(parsedStats.today_extremes_used ?? 0);
+    }
+  }, [
+    checkLeaderTransition,
+    currentUserProfile.id,
+    rehydrateFromVotes,
+    season,
+    settings,
+  ]);
 
   const { status: realtimeStatus } = useRealtimeRanking({ onSyncNeeded: syncAll });
 
@@ -167,9 +234,56 @@ export function RankingClient({
     return () => {
       if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
       if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+      if (leaderTimerRef.current) clearTimeout(leaderTimerRef.current);
     };
   }, []);
+
+  const handleManualRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    triggerHaptic(12);
+    try {
+      await syncAll();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshing, syncAll]);
+
+  const handleShareCard = useCallback(async () => {
+    if (sharing || leaderboard.length === 0) return;
+    setSharing(true);
+    triggerHaptic(18);
+    try {
+      const lanterna =
+        leaderboard.length >= 2 ? leaderboard[leaderboard.length - 1] : null;
+      const method = await shareRankingCard({
+        groupName: settings.group_name,
+        seasonName: season.name,
+        standings: leaderboard,
+        lanterna,
+        appUrl: window.location.origin,
+      });
+      if (method === "download") {
+        showStatusNotice("Card baixado e texto copiado para colar no WhatsApp!");
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      showErrorBanner("Não foi possível gerar o card de compartilhamento.");
+    } finally {
+      setSharing(false);
+    }
+  }, [
+    leaderboard,
+    season.name,
+    settings.group_name,
+    sharing,
+    showErrorBanner,
+    showStatusNotice,
+  ]);
 
   const weights = settings.weights_json;
 
@@ -191,6 +305,7 @@ export function RankingClient({
     (entry: LeaderboardEntry) => {
       if (entry.profile_id === currentUserProfile.id) {
         setStatsModalOpen(true);
+        void syncAll();
         return;
       }
 
@@ -211,7 +326,13 @@ export function RankingClient({
 
       setSelectedTarget(entry);
     },
-    [currentUserProfile.id, getRemainingSeconds, settings.voting_locked, showErrorBanner]
+    [
+      currentUserProfile.id,
+      getRemainingSeconds,
+      settings.voting_locked,
+      showErrorBanner,
+      syncAll,
+    ]
   );
 
   const applyOptimisticUpdate = useCallback(
@@ -222,8 +343,8 @@ export function RankingClient({
       deltaMin: number,
       deltaVotesCount: number
     ) => {
-      setLeaderboard((prev) =>
-        sortLeaderboard(
+      setLeaderboard((prev) => {
+        const sorted = sortLeaderboard(
           prev.map((item) =>
             item.profile_id === targetId
               ? {
@@ -238,10 +359,12 @@ export function RankingClient({
                 }
               : item
           )
-        )
-      );
+        );
+        checkLeaderTransition(sorted);
+        return sorted;
+      });
     },
-    []
+    [checkLeaderTransition]
   );
 
   const executeUndoRpc = useCallback(
@@ -263,7 +386,6 @@ export function RankingClient({
     triggerHaptic(15);
     dismissUndoToast();
 
-    // Restaura pontuação anterior exata (respeitando piso 0) e libera cooldown
     applyOptimisticUpdate(
       pending.targetId,
       pending.previousScore,
@@ -272,19 +394,21 @@ export function RankingClient({
       -1
     );
     setVotesCastCount((c) => Math.max(0, c - 1));
+    if (pending.isExtreme) {
+      setTodayExtremesUsed((u) => Math.max(0, u - 1));
+    }
     clearTargetCooldown(pending.targetId);
 
     if (pending.realVoteId) {
       activeVoteRef.current = null;
       await executeUndoRpc(pending.realVoteId);
     } else {
-      // cast_vote ainda em voo: marca para desfazer assim que retornar o ID real
       pending.undoRequestedEarly = true;
     }
   }, [applyOptimisticUpdate, clearTargetCooldown, dismissUndoToast, executeUndoRpc]);
 
   const handleSelectWeight = useCallback(
-    async (weight: VoteWeight) => {
+    async (weight: VoteWeight, note: string) => {
       const target = selectedTarget;
       if (!target) return;
 
@@ -292,6 +416,7 @@ export function RankingClient({
         maxWeightVal !== minWeightVal && weight.value === maxWeightVal ? 1 : 0;
       const deltaMin =
         maxWeightVal !== minWeightVal && weight.value === minWeightVal ? 1 : 0;
+      const isExtreme = deltaMax === 1 || deltaMin === 1;
       const clientKey = `${target.profile_id}-${Date.now()}`;
       const previousScore = target.total_score;
       const nextScore = Math.max(0, previousScore + weight.value);
@@ -304,6 +429,9 @@ export function RankingClient({
       // 2. Atualização otimista do placar (piso 0) + pulso visual + cooldown local
       applyOptimisticUpdate(target.profile_id, nextScore, deltaMax, deltaMin, 1);
       setVotesCastCount((c) => c + 1);
+      if (isExtreme) {
+        setTodayExtremesUsed((u) => u + 1);
+      }
       triggerScorePulse(target.profile_id);
 
       if (settings.cooldown_seconds > 0) {
@@ -316,6 +444,7 @@ export function RankingClient({
         previousScore,
         deltaMax,
         deltaMin,
+        isExtreme,
         realVoteId: null,
         undoRequestedEarly: false,
         settled: false,
@@ -343,12 +472,12 @@ export function RankingClient({
       const { data, error } = await supabase.rpc("cast_vote", {
         p_target_id: target.profile_id,
         p_weight_key: weight.key,
+        p_note: note ? note : null,
       });
 
       pendingRecord.settled = true;
 
       if (error || !data) {
-        // Rollback completo caso o banco bloqueie (cooldown, cota diária, trava global, etc.)
         if (!pendingRecord.undoRequestedEarly) {
           applyOptimisticUpdate(
             target.profile_id,
@@ -358,6 +487,9 @@ export function RankingClient({
             -1
           );
           setVotesCastCount((c) => Math.max(0, c - 1));
+          if (isExtreme) {
+            setTodayExtremesUsed((u) => Math.max(0, u - 1));
+          }
           clearTargetCooldown(target.profile_id);
         }
         if (activeVoteRef.current?.clientKey === clientKey) {
@@ -377,14 +509,12 @@ export function RankingClient({
       const response = data as unknown as CastVoteResponse;
       pendingRecord.realVoteId = response.vote.id;
 
-      // Se o usuário tocou em "Desfazer" antes do retorno da RPC, executa undo agora
       if (pendingRecord.undoRequestedEarly) {
         activeVoteRef.current = null;
         await executeUndoRpc(response.vote.id);
         return;
       }
 
-      // Sincroniza fim do cooldown com o relógio oficial do servidor
       if (response.cooldown_seconds > 0) {
         setTargetCooldown(
           target.profile_id,
@@ -410,6 +540,31 @@ export function RankingClient({
     ]
   );
 
+  // Pull-to-refresh simples e fluido no topo da tela
+  function handleTouchStart(e: React.TouchEvent) {
+    if (window.scrollY <= 0 && e.touches.length === 1) {
+      pullStartYRef.current = e.touches[0].clientY;
+    } else {
+      pullStartYRef.current = null;
+    }
+  }
+
+  function handleTouchMove(e: React.TouchEvent) {
+    if (pullStartYRef.current === null || window.scrollY > 0) return;
+    const delta = e.touches[0].clientY - pullStartYRef.current;
+    if (delta > 0) {
+      setPullDistance(Math.min(72, Math.round(delta * 0.45)));
+    }
+  }
+
+  function handleTouchEnd() {
+    if (pullDistance >= 52) {
+      void handleManualRefresh();
+    }
+    pullStartYRef.current = null;
+    setPullDistance(0);
+  }
+
   const isAdmOrCoAdm =
     myProfile.role === "adm" || myProfile.role === "co_adm";
 
@@ -421,7 +576,92 @@ export function RankingClient({
       showAdminShortcut={isAdmOrCoAdm}
       realtimeStatus={realtimeStatus}
     >
-      <div className="space-y-3">
+      <div
+        className="space-y-3"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        {/* Indicador visual do pull-to-refresh */}
+        {pullDistance > 14 && (
+          <div className="flex items-center justify-center gap-2 py-1 text-xs font-medium text-emerald-300">
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${pullDistance >= 52 ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            <span>
+              {pullDistance >= 52 ? "Solte para atualizar" : "Puxe para atualizar"}
+            </span>
+          </div>
+        )}
+
+        {/* Barra utilitária: Compartilhar placar + Atualizar */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="tabular-nums text-xs font-medium text-zinc-400">
+            {leaderboard.length}{" "}
+            {leaderboard.length === 1 ? "participante" : "participantes"}
+          </span>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleShareCard}
+              disabled={sharing || leaderboard.length === 0}
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-2xl border border-emerald-400/25 bg-emerald-500/12 px-3 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20 active:scale-95 disabled:opacity-50"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{sharing ? "Gerando..." : "Compartilhar"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={refreshing}
+              aria-label="Atualizar ranking"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-zinc-300 transition-colors hover:bg-white/10 active:scale-95 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin text-emerald-400" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* Celebração na troca de líder (#1) */}
+        <AnimatePresence>
+          {leaderBannerName && (
+            <motion.div
+              role="status"
+              initial={{ opacity: 0, y: -10, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.97 }}
+              className="flex items-center gap-2.5 rounded-2xl border border-amber-400/40 bg-gradient-to-r from-amber-500/20 to-amber-500/5 px-3.5 py-2.5 text-xs font-semibold text-amber-200"
+            >
+              <Crown className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+              <span>
+                Novo líder! <strong className="text-zinc-50">{leaderBannerName}</strong>{" "}
+                assumiu o #1!
+              </span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {statusNotice && (
+            <motion.div
+              role="status"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              className="flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-medium text-emerald-200"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+              <span>{statusNotice}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <AnimatePresence>
           {feedbackError && (
             <motion.div
@@ -476,6 +716,8 @@ export function RankingClient({
         target={selectedTarget}
         weights={weights}
         votingLocked={settings.voting_locked}
+        dailyExtremeLimit={settings.daily_extreme_limit}
+        todayExtremesUsed={todayExtremesUsed}
         onClose={() => setSelectedTarget(null)}
         onSelectWeight={handleSelectWeight}
       />
@@ -487,6 +729,8 @@ export function RankingClient({
         profile={myProfile}
         entry={myEntry}
         votesCastCount={votesCastCount}
+        weights={weights}
+        stats={myStats}
         onClose={() => setStatsModalOpen(false)}
         onProfileUpdated={(updated) => {
           setMyProfile(updated);

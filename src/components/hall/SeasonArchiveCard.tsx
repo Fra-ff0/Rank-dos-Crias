@@ -2,12 +2,15 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Award, Calendar, ChevronDown, Crown, Flame, Medal } from "lucide-react";
+import { Award, Calendar, ChevronDown, Crown, Flame, Medal, Share2 } from "lucide-react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { triggerHaptic } from "@/lib/haptic";
+import { shareRankingCard } from "@/lib/shareCard";
 import type { LeaderboardEntry, Season } from "@/types/database";
 
 interface SeasonArchiveCardProps {
   season: Season;
+  groupName?: string;
 }
 
 function formatDateBr(iso: string | null): string {
@@ -76,17 +79,46 @@ function PodiumBadge({ entry, position }: { entry: LeaderboardEntry; position: n
   );
 }
 
-export function SeasonArchiveCard({ season }: SeasonArchiveCardProps) {
+export function SeasonArchiveCard({
+  season,
+  groupName = "RESENHOMETRO",
+}: SeasonArchiveCardProps) {
   const [expanded, setExpanded] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareNote, setShareNote] = useState<string | null>(null);
   const snapshot = season.final_standings_json;
 
   if (!snapshot) {
     return null;
   }
 
+  async function handleSharePodium() {
+    if (!snapshot || sharing) return;
+    setSharing(true);
+    setShareNote(null);
+    triggerHaptic(18);
+    try {
+      const method = await shareRankingCard({
+        groupName,
+        seasonName: season.name,
+        standings: snapshot.standings,
+        lanterna: snapshot.lanterna,
+        appUrl: window.location.origin,
+      });
+      if (method === "download") {
+        setShareNote("Card baixado e resumo copiado para o WhatsApp!");
+        setTimeout(() => setShareNote(null), 3000);
+      }
+    } catch {
+      // Usuário cancelou ou navegador bloqueou share
+    } finally {
+      setSharing(false);
+    }
+  }
+
   return (
     <article className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900/75 p-4 backdrop-blur-xl">
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-2">
         <div>
           <h3 className="text-base font-bold text-zinc-50">{season.name}</h3>
           <p className="mt-0.5 flex items-center gap-1.5 tabular-nums text-[11px] text-zinc-400">
@@ -96,10 +128,28 @@ export function SeasonArchiveCard({ season }: SeasonArchiveCardProps) {
             </span>
           </p>
         </div>
-        <span className="tabular-nums rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-300">
-          {snapshot.total_votes} votos
-        </span>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="tabular-nums rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-300">
+            {snapshot.total_votes} votos
+          </span>
+          <button
+            type="button"
+            onClick={handleSharePodium}
+            disabled={sharing}
+            aria-label={`Compartilhar pódio da ${season.name}`}
+            className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-2xl border border-emerald-400/25 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20 active:scale-95 disabled:opacity-50"
+          >
+            <Share2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
+
+      {shareNote && (
+        <p className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-200">
+          {shareNote}
+        </p>
+      )}
 
       {/* Pódio */}
       {snapshot.podium.length > 0 && (

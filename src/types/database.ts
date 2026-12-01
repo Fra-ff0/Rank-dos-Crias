@@ -75,10 +75,33 @@ export type Vote = {
   label: string;
   value: number;
   extreme_type: ExtremeType;
+  note: string | null;
   is_revoked: boolean;
   revoked_by: string | null;
   revoked_reason: RevokedReason;
   created_at: string;
+};
+
+export type RivalryMember = {
+  profile_id: string;
+  name: string;
+  avatar_url: string | null;
+  extreme_count: number;
+  total_points: number;
+};
+
+export type VoteDistributionItem = {
+  weight_key: string;
+  label: string;
+  value: number;
+  count: number;
+};
+
+export type MySeasonStats = {
+  top_fan: RivalryMember | null;
+  top_hater: RivalryMember | null;
+  distribution: VoteDistributionItem[];
+  today_extremes_used: number;
 };
 
 export type CastVoteResponse = {
@@ -197,8 +220,15 @@ export type Database = {
         Args: {
           p_target_id: string;
           p_weight_key: string;
+          p_note?: string | null;
         };
         Returns: CastVoteResponse;
+      };
+      get_my_season_stats: {
+        Args: {
+          p_season_id?: number | null;
+        };
+        Returns: MySeasonStats;
       };
       undo_own_vote: {
         Args: {

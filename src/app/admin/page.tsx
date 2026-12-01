@@ -15,12 +15,18 @@ async function loadAdminData() {
     redirect("/login");
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("id", user.id)
-    .maybeSingle();
+  const serverNowIso = new Date().toISOString();
 
+  const [profileRes, pubRes, admSettingsRes, seasonRes, membersRes] =
+    await Promise.all([
+      supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+      supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
+      supabase.from("app_settings").select("*").eq("id", 1).maybeSingle(),
+      supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
+      supabase.from("profiles").select("*").order("name", { ascending: true }),
+    ]);
+
+  const profile = profileRes.data;
   if (!profile) {
     redirect("/onboarding");
   }
@@ -32,17 +38,6 @@ async function loadAdminData() {
   if (profile.role !== "adm" && profile.role !== "co_adm") {
     redirect("/");
   }
-
-  const serverNowIso = new Date().toISOString();
-
-  const [pubRes, admSettingsRes, seasonRes, membersRes] = await Promise.all([
-    supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
-    profile.role === "adm"
-      ? supabase.from("app_settings").select("*").eq("id", 1).maybeSingle()
-      : Promise.resolve({ data: null }),
-    supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
-    supabase.from("profiles").select("*").order("name", { ascending: true }),
-  ]);
 
   const publicSettings = pubRes.data ?? {
     id: 1,
@@ -66,7 +61,7 @@ async function loadAdminData() {
   return {
     profile,
     season,
-    admSettings: admSettingsRes.data ?? null,
+    admSettings: profile.role === "adm" ? (admSettingsRes.data ?? null) : null,
     publicSettings,
     members: membersRes.data ?? [profile],
   };

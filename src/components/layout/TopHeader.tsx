@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Crown, Lock, ShieldCheck } from "lucide-react";
+import { Lock, ShieldCheck } from "lucide-react";
+import { ResenhometroLogo } from "@/components/ui/ResenhometroLogo";
 import type { RealtimeConnectionStatus } from "@/hooks/useRealtimeRanking";
 
 interface TopHeaderProps {
@@ -28,8 +29,8 @@ export function TopHeader({
     <header className="fixed inset-x-0 top-0 z-30 pt-safe bg-zinc-950/80 backdrop-blur-xl border-b border-white/10">
       <div className="mx-auto flex h-14 max-w-lg items-center justify-between gap-3 px-4">
         <Link href="/" className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/25 text-emerald-400">
-            <Crown className="h-4 w-4" aria-hidden="true" />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/25 text-zinc-100">
+            <ResenhometroLogo className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-sm font-semibold tracking-tight text-zinc-50">

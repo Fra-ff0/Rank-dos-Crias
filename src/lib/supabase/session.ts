@@ -47,54 +47,22 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // getClaims() valida JWT localmente quando válido e evita roundtrip extra no 4G;
+  // os Server Components fazem a verificação completa de perfil/papel em paralelo.
+  const { data } = await supabase.auth.getClaims();
+  const isAuthenticated = Boolean(data?.claims?.sub);
 
   const pathname = request.nextUrl.pathname;
   const isPublicPath = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
 
-  if (!user) {
+  if (!isAuthenticated) {
     if (!isPublicPath) {
       return redirectWithCookies(request, supabaseResponse, "/login");
     }
     return supabaseResponse;
   }
 
-  // O callback troca o código e redireciona por conta própria
-  if (pathname.startsWith("/auth/callback")) {
-    return supabaseResponse;
-  }
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("id, is_active, role")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (!profile) {
-    if (pathname !== "/onboarding") {
-      return redirectWithCookies(request, supabaseResponse, "/onboarding");
-    }
-    return supabaseResponse;
-  }
-
-  if (!profile.is_active) {
-    if (pathname !== "/onboarding" || request.nextUrl.searchParams.get("suspended") !== "1") {
-      return redirectWithCookies(request, supabaseResponse, "/onboarding?suspended=1");
-    }
-    return supabaseResponse;
-  }
-
-  if (pathname === "/login" || pathname === "/onboarding") {
-    return redirectWithCookies(request, supabaseResponse, "/");
-  }
-
-  if (
-    pathname.startsWith("/admin") &&
-    profile.role !== "adm" &&
-    profile.role !== "co_adm"
-  ) {
+  if (pathname === "/login") {
     return redirectWithCookies(request, supabaseResponse, "/");
   }
 

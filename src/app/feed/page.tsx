@@ -15,12 +15,16 @@ async function loadFeedData() {
     redirect("/login");
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("id", user.id)
-    .maybeSingle();
+  const serverNowIso = new Date().toISOString();
 
+  const [profileRes, settingsRes, seasonRes, profilesRes] = await Promise.all([
+    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
+    supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
+    supabase.from("profiles").select("*").order("name", { ascending: true }),
+  ]);
+
+  const profile = profileRes.data;
   if (!profile) {
     redirect("/onboarding");
   }
@@ -28,14 +32,6 @@ async function loadFeedData() {
   if (!profile.is_active) {
     redirect("/onboarding?suspended=1");
   }
-
-  const serverNowIso = new Date().toISOString();
-
-  const [settingsRes, seasonRes, profilesRes] = await Promise.all([
-    supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
-    supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
-    supabase.from("profiles").select("*").order("name", { ascending: true }),
-  ]);
 
   const settings = settingsRes.data ?? {
     id: 1,

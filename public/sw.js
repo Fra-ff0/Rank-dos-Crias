@@ -1,4 +1,4 @@
-const CACHE_NAME = "resenhometro-shell-v2";
+const CACHE_NAME = "resenhometro-shell-v3";
 const STATIC_ASSETS = ["/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {

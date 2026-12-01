@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Crown, Eye, EyeOff, Loader2, Lock, LogIn, Mail, UserPlus } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Loader2, Lock, LogIn, Mail, UserPlus } from "lucide-react";
+import { ResenhometroLogo } from "@/components/ui/ResenhometroLogo";
 import { createClient } from "@/lib/supabase/client";
 
 type AuthMode = "login" | "signup";
@@ -140,8 +141,8 @@ export function LoginForm({ initialError }: LoginFormProps) {
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5 py-8 pt-safe pb-safe">
       <div className="mb-7 flex flex-col items-center text-center">
-        <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-3xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-400 shadow-lg shadow-emerald-950/40">
-          <Crown className="h-8 w-8" aria-hidden="true" />
+        <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-3xl border border-emerald-400/30 bg-emerald-500/15 text-zinc-100 shadow-lg shadow-emerald-950/40">
+          <ResenhometroLogo className="h-9 w-9" />
         </div>
         <h1 className="text-2xl font-bold tracking-wider text-zinc-50">RESENHOMETRO</h1>
         <p className="mt-1.5 text-sm text-zinc-400">
