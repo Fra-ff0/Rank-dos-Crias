@@ -56,7 +56,7 @@ export function VoteBottomSheet({
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
             transition={{ type: "spring", stiffness: 380, damping: 34 }}
-            className="relative z-10 w-full max-w-lg rounded-t-3xl border-t border-x border-white/12 bg-zinc-900/95 px-4 pt-3 pb-6 pb-safe backdrop-blur-2xl"
+            className="relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border-t border-x border-white/12 bg-zinc-900/95 px-4 pt-3 pb-6 pb-safe backdrop-blur-2xl"
           >
             {/* Alça visual */}
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
@@ -105,7 +105,7 @@ export function VoteBottomSheet({
                 </p>
               </div>
             ) : (
-              <div className="grid gap-2.5">
+              <div className="grid gap-2">
                 {weights.map((weight) => {
                   const formatted =
                     weight.value > 0 ? `+${weight.value}` : `${weight.value}`;
@@ -114,7 +114,7 @@ export function VoteBottomSheet({
                       key={weight.key}
                       type="button"
                       onClick={() => onSelectWeight(weight)}
-                      className="flex min-h-14 w-full cursor-pointer items-center justify-between rounded-2xl border border-white/10 bg-zinc-950/80 px-4 text-left transition-transform select-none hover:bg-zinc-950 active:scale-[0.98]"
+                      className="flex min-h-[52px] w-full cursor-pointer items-center justify-between rounded-2xl border border-white/10 bg-zinc-950/80 px-4 text-left transition-transform select-none hover:bg-zinc-950 active:scale-[0.98]"
                     >
                       <div className="flex items-center gap-3">
                         <span

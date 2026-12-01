@@ -40,7 +40,8 @@ CREATE TABLE public.app_settings (
   invite_code TEXT NOT NULL CHECK (char_length(trim(invite_code)) >= 4),
   weights_json JSONB NOT NULL DEFAULT '[
     {"key": "excelente", "label": "Excelente", "value": 3, "color": "#10B981"},
-    {"key": "muito_boa", "label": "Muito Boa", "value": 1, "color": "#84CC16"},
+    {"key": "muito_boa", "label": "Muito Boa", "value": 2, "color": "#22C55E"},
+    {"key": "boa",       "label": "Boa",       "value": 1, "color": "#84CC16"},
     {"key": "ok",        "label": "Ok",        "value": 0, "color": "#94A3B8"},
     {"key": "ruim",      "label": "Ruim",      "value": -1, "color": "#F59E0B"},
     {"key": "pessimo",   "label": "Péssimo",   "value": -3, "color": "#EF4444"}
@@ -300,6 +301,22 @@ BEGIN
 END;
 $$;
 
+-- Soma cronológica com piso zero (nota pode diminuir, mas nunca fica negativa)
+CREATE OR REPLACE FUNCTION public.clamped_zero_add(state BIGINT, val INT)
+RETURNS BIGINT
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT GREATEST(0::BIGINT, COALESCE(state, 0::BIGINT) + COALESCE(val, 0));
+$$;
+
+DROP AGGREGATE IF EXISTS public.sum_clamped_zero(INT);
+CREATE AGGREGATE public.sum_clamped_zero(INT) (
+  SFUNC = public.clamped_zero_add,
+  STYPE = BIGINT,
+  INITCOND = '0'
+);
+
 -- 4.2 Ranking calculado no servidor com critérios oficiais de desempate
 CREATE OR REPLACE FUNCTION public.get_season_leaderboard(p_season_id INT DEFAULT NULL)
 RETURNS TABLE (
@@ -338,7 +355,10 @@ BEGIN
       p.name,
       p.avatar_url,
       p.role,
-      COALESCE(SUM(v.value), 0)::BIGINT AS total_score,
+      COALESCE(
+        public.sum_clamped_zero(v.value ORDER BY v.created_at ASC, v.id ASC),
+        0
+      )::BIGINT AS total_score,
       COUNT(v.id) FILTER (WHERE v.extreme_type = 'max')::BIGINT AS max_votes_received,
       COUNT(v.id) FILTER (WHERE v.extreme_type = 'min')::BIGINT AS min_votes_received,
       COUNT(v.id)::BIGINT AS total_votes_received

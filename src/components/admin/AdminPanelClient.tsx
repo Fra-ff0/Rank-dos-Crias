@@ -17,9 +17,11 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Plus,
   Save,
   ShieldCheck,
   Sliders,
+  Trash2,
   Trophy,
   Unlock,
   Users,
@@ -201,6 +203,24 @@ export function AdminPanelClient({
     setWeights((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item))
     );
+  }
+
+  function handleAddWeight() {
+    if (weights.length >= 10) return;
+    setWeights((prev) => [
+      ...prev,
+      {
+        key: `nivel_${Date.now()}`,
+        label: `Nível ${prev.length + 1}`,
+        valueInput: "0",
+        color: "#38BDF8",
+      },
+    ]);
+  }
+
+  function handleRemoveWeight(index: number) {
+    if (weights.length <= 2) return;
+    setWeights((prev) => prev.filter((_, idx) => idx !== index));
   }
 
   async function handleSaveSettings(e: React.FormEvent) {
@@ -611,12 +631,12 @@ export function AdminPanelClient({
                 </div>
               </section>
 
-              {/* Editor dos 5 Níveis */}
+              {/* Editor dos Níveis de Pontuação (2 a 10) */}
               <section className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900/75 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
                     <Sliders className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                    <span>Níveis de Pontuação</span>
+                    <span>Níveis de Pontuação ({weights.length})</span>
                   </h3>
                   <span className="text-[11px] text-zinc-400">
                     Vale p/ votos futuros
@@ -652,11 +672,31 @@ export function AdminPanelClient({
                         onChange={(e) =>
                           updateWeightField(idx, "valueInput", e.target.value)
                         }
-                        className="tabular-nums min-h-11 w-16 shrink-0 rounded-xl border border-white/10 bg-zinc-900 px-2 text-center text-base font-bold text-zinc-100 focus:border-emerald-400/60 focus:outline-none"
+                        className="tabular-nums min-h-11 w-14 shrink-0 rounded-xl border border-white/10 bg-zinc-900 px-2 text-center text-base font-bold text-zinc-100 focus:border-emerald-400/60 focus:outline-none"
                       />
+                      <button
+                        type="button"
+                        disabled={weights.length <= 2}
+                        onClick={() => handleRemoveWeight(idx)}
+                        aria-label={`Remover ${w.label}`}
+                        className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-400 hover:bg-red-500/15 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
                     </div>
                   ))}
                 </div>
+
+                {weights.length < 10 && (
+                  <button
+                    type="button"
+                    onClick={handleAddWeight}
+                    className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-4 text-xs font-semibold text-zinc-200 hover:bg-white/10"
+                  >
+                    <Plus className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                    <span>Adicionar classe de avaliação</span>
+                  </button>
+                )}
 
                 <button
                   type="submit"

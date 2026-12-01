@@ -36,7 +36,7 @@ interface RankingClientProps {
 interface ActivePendingVote {
   clientKey: string;
   targetId: string;
-  deltaScore: number;
+  previousScore: number;
   deltaMax: number;
   deltaMin: number;
   realVoteId: string | null;
@@ -214,20 +214,26 @@ export function RankingClient({
     [currentUserProfile.id, getRemainingSeconds, settings.voting_locked, showErrorBanner]
   );
 
-  const applyOptimisticDelta = useCallback(
-    (targetId: string, deltaScore: number, deltaMax: number, deltaMin: number) => {
+  const applyOptimisticUpdate = useCallback(
+    (
+      targetId: string,
+      nextScore: number,
+      deltaMax: number,
+      deltaMin: number,
+      deltaVotesCount: number
+    ) => {
       setLeaderboard((prev) =>
         sortLeaderboard(
           prev.map((item) =>
             item.profile_id === targetId
               ? {
                   ...item,
-                  total_score: item.total_score + deltaScore,
+                  total_score: Math.max(0, nextScore),
                   max_votes_received: Math.max(0, item.max_votes_received + deltaMax),
                   min_votes_received: Math.max(0, item.min_votes_received + deltaMin),
                   total_votes_received: Math.max(
                     0,
-                    item.total_votes_received + (deltaScore !== 0 || deltaMax !== 0 || deltaMin !== 0 ? Math.sign(deltaMax + deltaMin || deltaScore) : 0)
+                    item.total_votes_received + deltaVotesCount
                   ),
                 }
               : item
@@ -257,12 +263,13 @@ export function RankingClient({
     triggerHaptic(15);
     dismissUndoToast();
 
-    // Reverte otimisticamente o placar e o cooldown imediatamente
-    applyOptimisticDelta(
+    // Restaura pontuação anterior exata (respeitando piso 0) e libera cooldown
+    applyOptimisticUpdate(
       pending.targetId,
-      -pending.deltaScore,
+      pending.previousScore,
       -pending.deltaMax,
-      -pending.deltaMin
+      -pending.deltaMin,
+      -1
     );
     setVotesCastCount((c) => Math.max(0, c - 1));
     clearTargetCooldown(pending.targetId);
@@ -274,7 +281,7 @@ export function RankingClient({
       // cast_vote ainda em voo: marca para desfazer assim que retornar o ID real
       pending.undoRequestedEarly = true;
     }
-  }, [applyOptimisticDelta, clearTargetCooldown, dismissUndoToast, executeUndoRpc]);
+  }, [applyOptimisticUpdate, clearTargetCooldown, dismissUndoToast, executeUndoRpc]);
 
   const handleSelectWeight = useCallback(
     async (weight: VoteWeight) => {
@@ -286,14 +293,16 @@ export function RankingClient({
       const deltaMin =
         maxWeightVal !== minWeightVal && weight.value === minWeightVal ? 1 : 0;
       const clientKey = `${target.profile_id}-${Date.now()}`;
+      const previousScore = target.total_score;
+      const nextScore = Math.max(0, previousScore + weight.value);
 
       // 1. Feedback tátil + fecha Bottom Sheet imediatamente
       triggerHaptic(25);
       setSelectedTarget(null);
       setFeedbackError(null);
 
-      // 2. Atualização otimista do placar + pulso visual + cooldown local
-      applyOptimisticDelta(target.profile_id, weight.value, deltaMax, deltaMin);
+      // 2. Atualização otimista do placar (piso 0) + pulso visual + cooldown local
+      applyOptimisticUpdate(target.profile_id, nextScore, deltaMax, deltaMin, 1);
       setVotesCastCount((c) => c + 1);
       triggerScorePulse(target.profile_id);
 
@@ -304,7 +313,7 @@ export function RankingClient({
       const pendingRecord: ActivePendingVote = {
         clientKey,
         targetId: target.profile_id,
-        deltaScore: weight.value,
+        previousScore,
         deltaMax,
         deltaMin,
         realVoteId: null,
@@ -341,7 +350,13 @@ export function RankingClient({
       if (error || !data) {
         // Rollback completo caso o banco bloqueie (cooldown, cota diária, trava global, etc.)
         if (!pendingRecord.undoRequestedEarly) {
-          applyOptimisticDelta(target.profile_id, -weight.value, -deltaMax, -deltaMin);
+          applyOptimisticUpdate(
+            target.profile_id,
+            previousScore,
+            -deltaMax,
+            -deltaMin,
+            -1
+          );
           setVotesCastCount((c) => Math.max(0, c - 1));
           clearTargetCooldown(target.profile_id);
         }
@@ -379,7 +394,7 @@ export function RankingClient({
       }
     },
     [
-      applyOptimisticDelta,
+      applyOptimisticUpdate,
       clearTargetCooldown,
       dismissUndoToast,
       executeUndoRpc,

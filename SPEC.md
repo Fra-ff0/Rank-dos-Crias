@@ -22,13 +22,15 @@ Valores padrão iniciais armazenados em JSON no banco:
 | Nível | Rótulo Padrão | Pontos | Cor Semântica |
 | :--- | :--- | :---: | :--- |
 | 1 | Excelente | `+3` | Verde esmeralda (`#10B981`) |
-| 2 | Muito Boa | `+1` | Verde claro / Lima (`#84CC16`) |
-| 3 | Ok | `0` | Cinza neutro (`#94A3B8`) |
-| 4 | Ruim | `-1` | Laranja / Âmbar (`#F59E0B`) |
-| 5 | Péssimo | `-3` | Vermelho coral (`#EF4444`) |
+| 2 | Muito Boa | `+2` | Verde vibrante (`#22C55E`) |
+| 3 | Boa | `+1` | Verde claro / Lima (`#84CC16`) |
+| 4 | Ok | `0` | Cinza neutro (`#94A3B8`) |
+| 5 | Ruim | `-1` | Laranja / Âmbar (`#F59E0B`) |
+| 6 | Péssimo | `-3` | Vermelho coral (`#EF4444`) |
 
-* O ADM pode editar rótulos e pesos numéricos a qualquer momento no Painel ADM.
+* O ADM pode editar rótulos, pesos e adicionar/remover níveis (2 a 10) a qualquer momento no Painel ADM.
 * Alterações nos pesos valem **apenas para votos futuros** (cada voto grava o valor aplicado no momento do registro).
+* A pontuação acumulada na temporada nunca fica negativa (piso mínimo `0`, sem dívida oculta: votos negativos reduzem até `0` e o próximo voto positivo soma a partir de `0`).
 
 ### 2.2 Travas de Integridade no Voto Livre
 1. **Bloqueio de auto-voto:** Um usuário nunca pode votar em si mesmo (`voter_id !== target_id`).

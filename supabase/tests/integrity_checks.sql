@@ -130,6 +130,36 @@ BEGIN
   END;
   ASSERT v_caught, 'Esperava DAILY_EXTREME_LIMIT_REACHED após exceder cota diária';
 
+  -- 8b. Piso zero cronológico (nota nunca fica negativa e volta a subir sem dívida oculta)
+  PERFORM set_config('role', 'postgres', true);
+  DECLARE
+    v_score BIGINT;
+  BEGIN
+    SELECT total_score INTO v_score
+    FROM public.get_season_leaderboard(NULL)
+    WHERE profile_id = v_mem1_id;
+    ASSERT v_score = 0, 'Pontuação de mem1 após péssimo (-3) no zero deve permanecer 0 (nunca negativa)';
+
+    -- Simula voto positivo seguinte após o negativo e confirma soma a partir de 0
+    INSERT INTO public.votes (season_id, voter_id, target_id, weight_key, label, value, extreme_type, created_at)
+    VALUES (
+      (SELECT id FROM public.seasons WHERE is_active = TRUE LIMIT 1),
+      v_adm_id,
+      v_mem1_id,
+      'muito_boa',
+      'Muito Boa',
+      2,
+      NULL,
+      NOW() + INTERVAL '1 second'
+    );
+
+    SELECT total_score INTO v_score
+    FROM public.get_season_leaderboard(NULL)
+    WHERE profile_id = v_mem1_id;
+    ASSERT v_score = 2, 'Pontuação após +2 depois de voto negativo no zero deve ir para 2 (sem dívida oculta)';
+  END;
+  PERFORM set_config('role', 'authenticated', true);
+
   -- 9. RLS: member NÃO pode ler app_settings (invite_code), mas pode ler public_app_settings, e não pode inserir direto em votes
   SELECT COUNT(*) INTO v_count FROM public.app_settings;
   ASSERT v_count = 0, 'Member comum não pode ler app_settings/invite_code';

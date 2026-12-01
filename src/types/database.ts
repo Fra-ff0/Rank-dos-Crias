@@ -119,7 +119,8 @@ export type RpcErrorCode =
 
 export const DEFAULT_WEIGHTS: VoteWeight[] = [
   { key: "excelente", label: "Excelente", value: 3, color: "#10B981" },
-  { key: "muito_boa", label: "Muito Boa", value: 1, color: "#84CC16" },
+  { key: "muito_boa", label: "Muito Boa", value: 2, color: "#22C55E" },
+  { key: "boa", label: "Boa", value: 1, color: "#84CC16" },
   { key: "ok", label: "Ok", value: 0, color: "#94A3B8" },
   { key: "ruim", label: "Ruim", value: -1, color: "#F59E0B" },
   { key: "pessimo", label: "Péssimo", value: -3, color: "#EF4444" },
