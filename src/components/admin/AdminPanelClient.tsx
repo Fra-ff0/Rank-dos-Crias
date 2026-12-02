@@ -25,6 +25,8 @@ import { createClient } from "@/lib/supabase/client";
 import type {
   AdminAuditLog,
   AppSettings,
+  BadgeIcon,
+  MemberBadge,
   Profile,
   PublicAppSettings,
   Season,
@@ -49,6 +51,7 @@ interface AdminPanelClientProps {
   initialPublicSettings: PublicAppSettings;
   initialMembers: Profile[];
   initialAuditLogs: AdminAuditLog[];
+  initialBadges: MemberBadge[];
   initialServerNow: string;
 }
 
@@ -60,6 +63,7 @@ export function AdminPanelClient({
   initialPublicSettings,
   initialMembers,
   initialAuditLogs,
+  initialBadges,
   initialServerNow,
 }: AdminPanelClientProps) {
   const isFullAdm = currentUserProfile.role === "adm";
@@ -74,6 +78,7 @@ export function AdminPanelClient({
     useState<PublicAppSettings>(initialPublicSettings);
   const [members, setMembers] = useState<Profile[]>(initialMembers);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>(initialAuditLogs);
+  const [badges, setBadges] = useState<MemberBadge[]>(initialBadges);
 
   const [nowMs, setNowMs] = useState(() => Date.parse(initialServerNow));
   const [banner, setBanner] = useState<{
@@ -119,6 +124,7 @@ export function AdminPanelClient({
       archivedRes,
       membersRes,
       auditRes,
+      badgesRes,
     ] = await Promise.all([
       supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
       isFullAdm
@@ -136,6 +142,10 @@ export function AdminPanelClient({
         .select("*")
         .order("created_at", { ascending: false })
         .limit(60),
+      supabase
+        .from("member_badges")
+        .select("*")
+        .order("created_at", { ascending: false }),
     ]);
 
     if (pubRes.data) setPublicSettings(pubRes.data);
@@ -144,6 +154,7 @@ export function AdminPanelClient({
     if (archivedRes.data) setArchivedSeasons(archivedRes.data);
     if (membersRes.data) setMembers(membersRes.data);
     if (auditRes.data) setAuditLogs(auditRes.data);
+    if (badgesRes.data) setBadges(badgesRes.data);
   }, [isFullAdm]);
 
   const { status: realtimeStatus } = useRealtimeRanking({
@@ -262,6 +273,8 @@ export function AdminPanelClient({
       require_note_on_extreme: data.require_note_on_extreme,
       announcement_text: data.announcement_text,
       global_cooldown_reset_at: data.global_cooldown_reset_at,
+      featured_vote_id: data.featured_vote_id,
+      featured_vote_at: data.featured_vote_at,
       updated_at: data.updated_at,
     });
     showBanner("success", "Configurações salvas e aplicadas em tempo real.");
@@ -502,6 +515,61 @@ export function AdminPanelClient({
     return true;
   }
 
+  async function handleGrantBadge(
+    memberId: string,
+    title: string,
+    description: string | null,
+    color: string,
+    icon: BadgeIcon
+  ): Promise<boolean> {
+    setMemberBusyKey(`badge:${memberId}`);
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc("adm_grant_badge", {
+      p_member_id: memberId,
+      p_title: title,
+      p_description: description,
+      p_color: color,
+      p_icon: icon,
+    });
+    setMemberBusyKey(null);
+
+    if (error || !data) {
+      triggerHaptic([30, 40, 30]);
+      showBanner(
+        "error",
+        error ? parseRpcError(error).message : "Erro ao entregar medalha."
+      );
+      return false;
+    }
+
+    triggerHaptic(25);
+    setBadges((prev) => [data, ...prev]);
+    showBanner("success", `Título "${data.title}" entregue com sucesso!`);
+    void syncAdmin();
+    return true;
+  }
+
+  async function handleRevokeBadge(badgeId: string): Promise<boolean> {
+    setMemberBusyKey(`revoke-badge:${badgeId}`);
+    const supabase = createClient();
+    const { error } = await supabase.rpc("adm_revoke_badge", {
+      p_badge_id: badgeId,
+    });
+    setMemberBusyKey(null);
+
+    if (error) {
+      triggerHaptic([30, 40, 30]);
+      showBanner("error", parseRpcError(error).message);
+      return false;
+    }
+
+    triggerHaptic(18);
+    setBadges((prev) => prev.filter((b) => b.id !== badgeId));
+    showBanner("success", "Título especial removido.");
+    void syncAdmin();
+    return true;
+  }
+
   // 4. Ações de Temporadas
   async function handleRenameSeason(newName: string): Promise<boolean> {
     setRenamingSeason(true);
@@ -736,6 +804,7 @@ export function AdminPanelClient({
             {activeTab === "members" && (
               <AdminMembersTab
                 members={members}
+                badges={badges}
                 currentUserId={currentUserProfile.id}
                 nowMs={nowMs}
                 busyKey={memberBusyKey}
@@ -747,6 +816,8 @@ export function AdminPanelClient({
                 onUpdateProfile={handleUpdateMemberProfile}
                 onResetPassword={handleResetMemberPassword}
                 onDeleteMember={handleDeleteMember}
+                onGrantBadge={handleGrantBadge}
+                onRevokeBadge={handleRevokeBadge}
                 onError={(msg) => showBanner("error", msg)}
               />
             )}

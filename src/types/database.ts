@@ -71,6 +71,8 @@ export type PublicAppSettings = {
   require_note_on_extreme: boolean;
   announcement_text: string | null;
   global_cooldown_reset_at: string | null;
+  featured_vote_id: string | null;
+  featured_vote_at: string | null;
   updated_at: string;
 };
 
@@ -137,6 +139,105 @@ export type CastVoteResponse = {
 export type CloseSeasonResponse = {
   closed_season: Season;
   next_season: Season;
+};
+
+export type VoteLike = {
+  vote_id: string;
+  user_id: string;
+  created_at?: string;
+};
+
+export type BadgeIcon =
+  | "award"
+  | "crown"
+  | "flame"
+  | "sparkles"
+  | "trophy"
+  | "skull"
+  | "zap";
+
+export type MemberBadge = {
+  id: string;
+  profile_id: string;
+  title: string;
+  description: string | null;
+  color: string;
+  icon: BadgeIcon;
+  granted_by: string | null;
+  created_at: string;
+};
+
+export type AutoBadge = {
+  key: string;
+  title: string;
+  description: string;
+  tier: "gold" | "silver" | "emerald" | "ember" | "sky" | "violet";
+  icon: BadgeIcon;
+  count: number;
+};
+
+export type RecentReceivedVote = {
+  id: string;
+  label: string;
+  value: number;
+  note: string | null;
+  is_adm_adjustment: boolean;
+  created_at: string;
+  voter_name: string;
+};
+
+export type MemberProfileStats = {
+  top_fan: RivalryMember | null;
+  top_hater: RivalryMember | null;
+  distribution: VoteDistributionItem[];
+  votes_cast_count: number;
+  notes_written_count: number;
+  today_extremes_used: number;
+  recent_received_votes: RecentReceivedVote[];
+  auto_badges: AutoBadge[];
+  custom_badges: MemberBadge[];
+};
+
+export type NotificationItem = {
+  id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  body: string;
+  metadata: Record<string, unknown>;
+  is_read: boolean;
+  created_at: string;
+};
+
+export type WeeklySummaryMember = {
+  profile_id: string;
+  name: string;
+  avatar_url: string | null;
+  weekly_points?: number;
+  votes_received?: number;
+  votes_cast?: number;
+};
+
+export type WeeklyTopQuote = {
+  id: string;
+  label: string;
+  value: number;
+  note: string | null;
+  voter_name: string;
+  target_name: string;
+  likes_count: number;
+};
+
+export type WeeklySummary = {
+  period_start: string;
+  period_end: string;
+  season_name: string;
+  total_votes: number;
+  mvp: WeeklySummaryMember | null;
+  lanterna: WeeklySummaryMember | null;
+  top_voter: WeeklySummaryMember | null;
+  top_quote: WeeklyTopQuote | null;
+  top3_week: WeeklySummaryMember[];
 };
 
 export type RpcErrorCode =
@@ -250,6 +351,31 @@ export type Database = {
           created_at?: string;
         };
         Update: Partial<Omit<AdminAuditLog, "id" | "created_at">>;
+        Relationships: [];
+      };
+      vote_likes: {
+        Row: VoteLike;
+        Insert: VoteLike;
+        Update: Partial<VoteLike>;
+        Relationships: [];
+      };
+      member_badges: {
+        Row: MemberBadge;
+        Insert: Omit<MemberBadge, "id" | "created_at"> & {
+          id?: string;
+          created_at?: string;
+        };
+        Update: Partial<Omit<MemberBadge, "id" | "created_at">>;
+        Relationships: [];
+      };
+      notifications: {
+        Row: NotificationItem;
+        Insert: Omit<NotificationItem, "id" | "created_at" | "is_read"> & {
+          id?: string;
+          created_at?: string;
+          is_read?: boolean;
+        };
+        Update: Partial<Pick<NotificationItem, "is_read">>;
         Relationships: [];
       };
     };
@@ -373,6 +499,60 @@ export type Database = {
           deleted_id: string;
           auth_deleted: boolean;
         };
+      };
+      toggle_vote_like: {
+        Args: {
+          p_vote_id: string;
+        };
+        Returns: {
+          liked: boolean;
+          likes_count: number;
+        };
+      };
+      adm_set_featured_vote: {
+        Args: {
+          p_vote_id?: string | null;
+        };
+        Returns: {
+          featured_vote_id: string | null;
+        };
+      };
+      adm_grant_badge: {
+        Args: {
+          p_member_id: string;
+          p_title: string;
+          p_description?: string | null;
+          p_color?: string;
+          p_icon?: string;
+        };
+        Returns: MemberBadge;
+      };
+      adm_revoke_badge: {
+        Args: {
+          p_badge_id: string;
+        };
+        Returns: {
+          deleted_id: string;
+        };
+      };
+      mark_notifications_read: {
+        Args: {
+          p_notification_id?: string | null;
+        };
+        Returns: {
+          updated_count: number;
+        };
+      };
+      get_member_profile_stats: {
+        Args: {
+          p_target_id: string;
+          p_season_id?: number | null;
+        };
+        Returns: MemberProfileStats;
+      };
+      get_weekly_summary: {
+        Args: Record<string, never>;
+        Returns: WeeklySummary;
       };
     };
     Enums: {

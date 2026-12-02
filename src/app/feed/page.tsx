@@ -46,6 +46,8 @@ async function loadFeedData() {
     require_note_on_extreme: false,
     announcement_text: null,
     global_cooldown_reset_at: null,
+    featured_vote_id: null,
+    featured_vote_at: null,
     updated_at: serverNowIso,
   };
 
@@ -65,11 +67,42 @@ async function loadFeedData() {
     .order("created_at", { ascending: false })
     .limit(80);
 
+  const voteList = votes ?? [];
+  let featuredVote = settings.featured_vote_id
+    ? (voteList.find((v) => v.id === settings.featured_vote_id) ?? null)
+    : null;
+
+  if (settings.featured_vote_id && !featuredVote) {
+    const { data: extraFeatured } = await supabase
+      .from("votes")
+      .select("*")
+      .eq("id", settings.featured_vote_id)
+      .maybeSingle();
+    featuredVote = extraFeatured ?? null;
+  }
+
+  const allVoteIds = Array.from(
+    new Set([
+      ...voteList.map((v) => v.id),
+      ...(featuredVote ? [featuredVote.id] : []),
+    ])
+  );
+
+  const { data: likes } =
+    allVoteIds.length > 0
+      ? await supabase
+          .from("vote_likes")
+          .select("vote_id, user_id")
+          .in("vote_id", allVoteIds)
+      : { data: [] };
+
   return {
     profile,
     season,
     settings,
-    votes: votes ?? [],
+    votes: voteList,
+    likes: likes ?? [],
+    featuredVote,
     profiles: profilesRes.data ?? [profile],
     serverNowIso,
   };
@@ -84,6 +117,8 @@ export default async function FeedPage() {
       initialSeason={data.season}
       initialSettings={data.settings}
       initialVotes={data.votes}
+      initialLikes={data.likes}
+      initialFeaturedVote={data.featuredVote}
       initialProfiles={data.profiles}
       initialServerNow={data.serverNowIso}
     />

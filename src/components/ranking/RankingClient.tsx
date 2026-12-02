@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   AlertCircle,
+  CalendarDays,
   CheckCircle2,
   Crown,
   KeyRound,
@@ -11,9 +12,12 @@ import {
   Megaphone,
   RefreshCw,
   Share2,
+  Trophy,
   Users,
+  X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { MemberProfileModal } from "@/components/ranking/MemberProfileModal";
 import { MyStatsModal } from "@/components/ranking/MyStatsModal";
 import { ParticipantRow } from "@/components/ranking/ParticipantRow";
 import { UndoVoteToast, type UndoToastState } from "@/components/ranking/UndoVoteToast";
@@ -25,14 +29,17 @@ import { triggerHaptic } from "@/lib/haptic";
 import { sortLeaderboard } from "@/lib/ranking";
 import { shareRankingCard } from "@/lib/shareCard";
 import { createClient } from "@/lib/supabase/client";
+import { shareWeeklySummaryCard } from "@/lib/weeklySummaryCard";
 import type {
   CastVoteResponse,
   LeaderboardEntry,
+  MemberProfileStats,
   MySeasonStats,
   Profile,
   PublicAppSettings,
   Season,
   VoteWeight,
+  WeeklySummary,
 } from "@/types/database";
 
 interface RankingClientProps {
@@ -43,6 +50,7 @@ interface RankingClientProps {
   initialMyRecentVotes: RecentVoteTiming[];
   initialVotesCastCount: number;
   initialMyStats: MySeasonStats | null;
+  initialMyProfileStats?: MemberProfileStats | null;
   initialServerNow: string;
 }
 
@@ -66,6 +74,7 @@ export function RankingClient({
   initialMyRecentVotes,
   initialVotesCastCount,
   initialMyStats,
+  initialMyProfileStats = null,
   initialServerNow,
 }: RankingClientProps) {
   const [myProfile, setMyProfile] = useState<Profile>(currentUserProfile);
@@ -76,12 +85,17 @@ export function RankingClient({
   );
   const [votesCastCount, setVotesCastCount] = useState<number>(initialVotesCastCount);
   const [myStats, setMyStats] = useState<MySeasonStats | null>(initialMyStats);
+  const [myProfileStats, setMyProfileStats] = useState<MemberProfileStats | null>(
+    initialMyProfileStats
+  );
   const [todayExtremesUsed, setTodayExtremesUsed] = useState<number>(
     initialMyStats?.today_extremes_used ?? 0
   );
 
   const [selectedTarget, setSelectedTarget] = useState<LeaderboardEntry | null>(null);
+  const [profileTarget, setProfileTarget] = useState<LeaderboardEntry | null>(null);
   const [statsModalOpen, setStatsModalOpen] = useState(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
   const [pulsingTargetId, setPulsingTargetId] = useState<string | null>(null);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -226,7 +240,10 @@ export function RankingClient({
         .eq("voter_id", currentUserProfile.id)
         .eq("is_revoked", false)
         .eq("is_adm_adjustment", false),
-      supabase.rpc("get_my_season_stats", { p_season_id: nextSeason.id }),
+      supabase.rpc("get_member_profile_stats", {
+        p_target_id: currentUserProfile.id,
+        p_season_id: nextSeason.id,
+      }),
     ]);
 
     if (lbRes.data) {
@@ -245,9 +262,15 @@ export function RankingClient({
       setVotesCastCount(castCountRes.count);
     }
     if (statsRes.data) {
-      const parsedStats = statsRes.data as unknown as MySeasonStats;
-      setMyStats(parsedStats);
-      setTodayExtremesUsed(parsedStats.today_extremes_used ?? 0);
+      const parsed = statsRes.data as unknown as MemberProfileStats;
+      setMyProfileStats(parsed);
+      setMyStats({
+        top_fan: parsed.top_fan,
+        top_hater: parsed.top_hater,
+        distribution: parsed.distribution,
+        today_extremes_used: parsed.today_extremes_used,
+      });
+      setTodayExtremesUsed(parsed.today_extremes_used ?? 0);
     }
   }, [
     checkLeaderTransition,
@@ -284,6 +307,7 @@ export function RankingClient({
   const handleShareCard = useCallback(async () => {
     if (sharing || leaderboard.length === 0) return;
     setSharing(true);
+    setShareMenuOpen(false);
     triggerHaptic(18);
     try {
       const lanterna =
@@ -314,6 +338,37 @@ export function RankingClient({
     showErrorBanner,
     showStatusNotice,
   ]);
+
+  const handleShareWeeklySummary = useCallback(async () => {
+    if (sharing) return;
+    setSharing(true);
+    setShareMenuOpen(false);
+    triggerHaptic(18);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase.rpc("get_weekly_summary", {});
+      if (error || !data) {
+        throw new Error(error ? parseRpcError(error).message : "Falha ao carregar resumo.");
+      }
+
+      const method = await shareWeeklySummaryCard({
+        groupName: settings.group_name,
+        summary: data as unknown as WeeklySummary,
+        appUrl: window.location.origin,
+      });
+
+      if (method === "download") {
+        showStatusNotice("Resumo da semana baixado e texto copiado para o WhatsApp!");
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      showErrorBanner("Não foi possível gerar o Resumo da Semana.");
+    } finally {
+      setSharing(false);
+    }
+  }, [settings.group_name, sharing, showErrorBanner, showStatusNotice]);
 
   const weights = settings.weights_json;
 
@@ -687,7 +742,10 @@ export function RankingClient({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleShareCard}
+              onClick={() => {
+                triggerHaptic(10);
+                setShareMenuOpen(true);
+              }}
               disabled={sharing || leaderboard.length === 0}
               className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-2xl border border-emerald-400/25 bg-emerald-500/12 px-3 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20 active:scale-95 disabled:opacity-50"
             >
@@ -788,11 +846,97 @@ export function RankingClient({
                 cooldownSeconds={getRemainingSeconds(entry.profile_id)}
                 isPulsing={pulsingTargetId === entry.profile_id}
                 onSelect={handleRowSelect}
+                onOpenProfile={setProfileTarget}
               />
             ))}
           </div>
         </LayoutGroup>
       </div>
+
+      {/* Gaveta de escolha de compartilhamento (WhatsApp) */}
+      <AnimatePresence>
+        {shareMenuOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="share-menu-title"
+          >
+            <motion.button
+              type="button"
+              aria-label="Fechar compartilhamento"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShareMenuOpen(false)}
+              className="absolute inset-0 bg-black/70 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ y: "100%" }}
+              animate={{ y: 0 }}
+              exit={{ y: "100%" }}
+              transition={{ type: "spring", stiffness: 380, damping: 34 }}
+              className="relative z-10 w-full max-w-lg space-y-3 rounded-t-3xl border-t border-x border-white/12 bg-zinc-900/95 px-4 pt-3 pb-6 pb-safe backdrop-blur-2xl"
+            >
+              <div className="mx-auto h-1 w-10 rounded-full bg-white/20" />
+              <div className="flex items-center justify-between gap-2">
+                <h3
+                  id="share-menu-title"
+                  className="text-base font-bold text-zinc-50"
+                >
+                  Compartilhar no WhatsApp
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShareMenuOpen(false)}
+                  aria-label="Fechar"
+                  className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-300"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="grid gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleShareCard()}
+                  className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-4 py-3 text-left hover:bg-emerald-500/15 active:scale-[0.98]"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+                    <Trophy className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-zinc-100">
+                      Placar Geral da Temporada
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Top 3 + Lanterna de {season.name}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleShareWeeklySummary()}
+                  className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-2xl border border-amber-400/25 bg-amber-500/10 px-4 py-3 text-left hover:bg-amber-500/15 active:scale-[0.98]"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300">
+                    <CalendarDays className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-zinc-100">
+                      Resumo da Semana (últimos 7 dias)
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      MVP, Zicado da semana, mais votou e melhor resenha
+                    </p>
+                  </div>
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       <VoteBottomSheet
         target={selectedTarget}
@@ -807,6 +951,18 @@ export function RankingClient({
         onSelectWeight={handleSelectWeight}
       />
 
+      <MemberProfileModal
+        target={profileTarget}
+        seasonId={season.id}
+        weights={weights}
+        cooldownSeconds={
+          profileTarget ? getRemainingSeconds(profileTarget.profile_id) : 0
+        }
+        votingLocked={settings.voting_locked}
+        onClose={() => setProfileTarget(null)}
+        onVoteNow={(entry) => handleRowSelect(entry)}
+      />
+
       <UndoVoteToast toast={undoToast} onUndo={handleUndo} />
 
       <MyStatsModal
@@ -816,6 +972,8 @@ export function RankingClient({
         votesCastCount={votesCastCount}
         weights={weights}
         stats={myStats}
+        autoBadges={myProfileStats?.auto_badges ?? []}
+        customBadges={myProfileStats?.custom_badges ?? []}
         onClose={() => setStatsModalOpen(false)}
         onProfileUpdated={(updated) => {
           setMyProfile(updated);

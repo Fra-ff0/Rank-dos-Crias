@@ -25,6 +25,7 @@ async function loadAdminData() {
     archivedSeasonsRes,
     membersRes,
     auditLogsRes,
+    badgesRes,
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
     supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
@@ -41,6 +42,10 @@ async function loadAdminData() {
       .select("*")
       .order("created_at", { ascending: false })
       .limit(60),
+    supabase
+      .from("member_badges")
+      .select("*")
+      .order("created_at", { ascending: false }),
   ]);
 
   const profile = profileRes.data;
@@ -69,6 +74,8 @@ async function loadAdminData() {
     require_note_on_extreme: false,
     announcement_text: null,
     global_cooldown_reset_at: null,
+    featured_vote_id: null,
+    featured_vote_at: null,
     updated_at: serverNowIso,
   };
 
@@ -89,6 +96,7 @@ async function loadAdminData() {
     publicSettings,
     members: membersRes.data ?? [profile],
     auditLogs: auditLogsRes.data ?? [],
+    badges: badgesRes.data ?? [],
     serverNowIso,
   };
 }
@@ -105,6 +113,7 @@ export default async function AdminPage() {
       initialPublicSettings={data.publicSettings}
       initialMembers={data.members}
       initialAuditLogs={data.auditLogs}
+      initialBadges={data.badges}
       initialServerNow={data.serverNowIso}
     />
   );

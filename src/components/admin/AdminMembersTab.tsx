@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
+  Award,
   Check,
   Copy,
   Dices,
@@ -19,12 +20,14 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { BadgeGlyph } from "@/components/ranking/BadgesGrid";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { formatRemainingSeconds } from "@/lib/errors";
-import type { Profile, UserRole } from "@/types/database";
+import type { BadgeIcon, MemberBadge, Profile, UserRole } from "@/types/database";
 
 interface AdminMembersTabProps {
   members: Profile[];
+  badges: MemberBadge[];
   currentUserId: string;
   nowMs: number;
   busyKey: string | null;
@@ -47,8 +50,42 @@ interface AdminMembersTabProps {
     newPassword: string
   ) => Promise<boolean>;
   onDeleteMember: (memberId: string) => Promise<boolean>;
+  onGrantBadge: (
+    memberId: string,
+    title: string,
+    description: string | null,
+    color: string,
+    icon: BadgeIcon
+  ) => Promise<boolean>;
+  onRevokeBadge: (badgeId: string) => Promise<boolean>;
   onError: (msg: string) => void;
 }
+
+const BADGE_PRESETS: Array<{ title: string; icon: BadgeIcon; color: string }> = [
+  { title: "Pior Piada do Ano", icon: "skull", color: "#EF4444" },
+  { title: "Lenda da Resenha", icon: "crown", color: "#F59E0B" },
+  { title: "Rei do Churrasco", icon: "flame", color: "#10B981" },
+  { title: "Zicado Oficial", icon: "zap", color: "#A855F7" },
+];
+
+const BADGE_ICONS: BadgeIcon[] = [
+  "award",
+  "crown",
+  "flame",
+  "sparkles",
+  "trophy",
+  "skull",
+  "zap",
+];
+
+const BADGE_COLORS = [
+  "#10B981",
+  "#F59E0B",
+  "#EF4444",
+  "#A855F7",
+  "#38BDF8",
+  "#EC4899",
+];
 
 const ADJUST_PRESETS = [-5, -3, -1, 1, 3, 5];
 const MUTE_PRESETS = [
@@ -69,6 +106,7 @@ function generateTempPassword(): string {
 
 export function AdminMembersTab({
   members,
+  badges,
   currentUserId,
   nowMs,
   busyKey,
@@ -80,6 +118,8 @@ export function AdminMembersTab({
   onUpdateProfile,
   onResetPassword,
   onDeleteMember,
+  onGrantBadge,
+  onRevokeBadge,
   onError,
 }: AdminMembersTabProps) {
   const [search, setSearch] = useState("");
@@ -102,11 +142,56 @@ export function AdminMembersTab({
 
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null);
 
+  const [badgeTarget, setBadgeTarget] = useState<Profile | null>(null);
+  const [badgeTitle, setBadgeTitle] = useState("");
+  const [badgeDesc, setBadgeDesc] = useState("");
+  const [badgeIcon, setBadgeIcon] = useState<BadgeIcon>("award");
+  const [badgeColor, setBadgeColor] = useState("#10B981");
+
   const filteredMembers = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return members;
     return members.filter((m) => m.name.toLowerCase().includes(q));
   }, [members, search]);
+
+  const badgesByProfile = useMemo(() => {
+    const map = new Map<string, MemberBadge[]>();
+    for (const b of badges) {
+      const list = map.get(b.profile_id) ?? [];
+      list.push(b);
+      map.set(b.profile_id, list);
+    }
+    return map;
+  }, [badges]);
+
+  function openBadgeModal(member: Profile) {
+    setBadgeTarget(member);
+    setBadgeTitle("");
+    setBadgeDesc("");
+    setBadgeIcon("award");
+    setBadgeColor("#10B981");
+  }
+
+  async function submitGrantBadge(e: React.FormEvent) {
+    e.preventDefault();
+    if (!badgeTarget) return;
+    const clean = badgeTitle.trim();
+    if (clean.length < 2 || clean.length > 32) {
+      onError("O título da medalha deve ter entre 2 e 32 caracteres.");
+      return;
+    }
+    const ok = await onGrantBadge(
+      badgeTarget.id,
+      clean,
+      badgeDesc.trim() || null,
+      badgeColor,
+      badgeIcon
+    );
+    if (ok) {
+      setBadgeTitle("");
+      setBadgeDesc("");
+    }
+  }
 
   function openAdjustModal(member: Profile) {
     setAdjustTarget(member);
@@ -375,6 +460,21 @@ export function AdminMembersTab({
                   >
                     <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>Senha</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => openBadgeModal(member)}
+                    className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-amber-400/25 bg-amber-500/10 px-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/15 active:scale-95 disabled:opacity-40"
+                  >
+                    <Award className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      Medalha
+                      {(badgesByProfile.get(member.id)?.length ?? 0) > 0
+                        ? ` (${badgesByProfile.get(member.id)?.length})`
+                        : ""}
+                    </span>
                   </button>
 
                   {!isSelf && (
@@ -816,6 +916,186 @@ export function AdminMembersTab({
                 </button>
               </div>
             </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Modal: Medalhas & Títulos Especiais */}
+      <AnimatePresence>
+        {badgeTarget && (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center"
+            role="dialog"
+            aria-modal="true"
+          >
+            <button
+              type="button"
+              aria-label="Fechar"
+              onClick={() => setBadgeTarget(null)}
+              className="absolute inset-0 bg-black/75 backdrop-blur-xs"
+            />
+            <motion.form
+              onSubmit={submitGrantBadge}
+              initial={{ opacity: 0, y: 20, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 20, scale: 0.97 }}
+              className="relative z-10 max-h-[88dvh] w-full max-w-sm space-y-3 overflow-y-auto rounded-3xl border border-amber-400/25 bg-zinc-900 p-5 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-base font-bold text-zinc-50">
+                  Medalhas de {badgeTarget.name}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setBadgeTarget(null)}
+                  className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-zinc-400 hover:bg-white/5"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {(badgesByProfile.get(badgeTarget.id)?.length ?? 0) > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Títulos atuais
+                  </p>
+                  <ul className="space-y-1.5">
+                    {(badgesByProfile.get(badgeTarget.id) ?? []).map((b) => (
+                      <li
+                        key={b.id}
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-zinc-950/75 px-3 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                            style={{ color: b.color, backgroundColor: `${b.color}22` }}
+                          >
+                            <BadgeGlyph icon={b.icon} className="h-3.5 w-3.5" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-zinc-100">
+                              {b.title}
+                            </p>
+                            {b.description && (
+                              <p className="truncate text-[10px] text-zinc-400">
+                                {b.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyKey === `revoke-badge:${b.id}`}
+                          onClick={() => void onRevokeBadge(b.id)}
+                          aria-label={`Remover título ${b.title}`}
+                          className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-red-500/20 bg-red-500/10 text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="space-y-2 border-t border-white/10 pt-2.5">
+                <p className="text-xs font-semibold text-zinc-200">
+                  Entregar novo título
+                </p>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {BADGE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.title}
+                      type="button"
+                      onClick={() => {
+                        setBadgeTitle(preset.title);
+                        setBadgeIcon(preset.icon);
+                        setBadgeColor(preset.color);
+                      }}
+                      className="min-h-9 cursor-pointer rounded-xl border border-white/10 bg-zinc-950/70 px-2.5 text-[11px] font-medium text-zinc-200 hover:bg-white/10"
+                    >
+                      {preset.title}
+                    </button>
+                  ))}
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-zinc-400">
+                    Título (2 a 32 caracteres)
+                  </span>
+                  <input
+                    type="text"
+                    minLength={2}
+                    maxLength={32}
+                    required
+                    value={badgeTitle}
+                    onChange={(e) => setBadgeTitle(e.target.value)}
+                    placeholder="Ex: Pior Piada do Ano"
+                    className="min-h-11 w-full rounded-2xl border border-white/10 bg-zinc-950 px-3.5 text-base text-zinc-100 placeholder:text-sm placeholder:text-zinc-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-zinc-400">
+                    Motivo curto (opcional)
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={badgeDesc}
+                    onChange={(e) => setBadgeDesc(e.target.value)}
+                    placeholder="Ex: Contou a do pavê no churrasco"
+                    className="min-h-11 w-full rounded-2xl border border-white/10 bg-zinc-950 px-3.5 text-base text-zinc-100 placeholder:text-sm placeholder:text-zinc-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                </label>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {BADGE_ICONS.map((ic) => (
+                    <button
+                      key={ic}
+                      type="button"
+                      onClick={() => setBadgeIcon(ic)}
+                      aria-label={`Ícone ${ic}`}
+                      className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border ${
+                        badgeIcon === ic
+                          ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                          : "border-white/10 bg-zinc-950/70 text-zinc-400"
+                      }`}
+                    >
+                      <BadgeGlyph icon={ic} className="h-4 w-4" />
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {BADGE_COLORS.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setBadgeColor(hex)}
+                      aria-label={`Cor ${hex}`}
+                      className={`h-7 w-7 cursor-pointer rounded-full border-2 transition-transform ${
+                        badgeColor.toLowerCase() === hex.toLowerCase()
+                          ? "scale-110 border-white"
+                          : "border-transparent opacity-70"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={busyKey === `badge:${badgeTarget.id}`}
+                  className="min-h-11 w-full cursor-pointer rounded-2xl bg-amber-500 text-sm font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
+                >
+                  {busyKey === `badge:${badgeTarget.id}`
+                    ? "Entregando..."
+                    : "Entregar medalha"}
+                </button>
+              </div>
+            </motion.form>
           </div>
         )}
       </AnimatePresence>

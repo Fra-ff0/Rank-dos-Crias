@@ -76,6 +76,16 @@ export function useRealtimeRanking({ onSyncNeeded }: UseRealtimeRankingOptions) 
           { event: "INSERT", schema: "public", table: "admin_audit_logs" },
           () => triggerDebouncedSync(120)
         )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "vote_likes" },
+          () => triggerDebouncedSync(100)
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "member_badges" },
+          () => triggerDebouncedSync(120)
+        )
         .subscribe((channelStatus) => {
           if (!isMounted) return;
           if (channelStatus === "SUBSCRIBED") {

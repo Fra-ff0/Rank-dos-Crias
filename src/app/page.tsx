@@ -1,7 +1,11 @@
 import { redirect } from "next/navigation";
 import { RankingClient } from "@/components/ranking/RankingClient";
 import { createClient } from "@/lib/supabase/server";
-import { DEFAULT_WEIGHTS, type MySeasonStats } from "@/types/database";
+import {
+  DEFAULT_WEIGHTS,
+  type MemberProfileStats,
+  type MySeasonStats,
+} from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +50,8 @@ async function loadInitialRankingData() {
     require_note_on_extreme: false,
     announcement_text: null,
     global_cooldown_reset_at: null,
+    featured_vote_id: null,
+    featured_vote_at: null,
     updated_at: serverNowIso,
   };
 
@@ -68,7 +74,7 @@ async function loadInitialRankingData() {
   const effectiveLookbackMs = Math.max(baseLookbackMs, globalResetMs, userResetMs);
   const lookbackIso = new Date(effectiveLookbackMs).toISOString();
 
-  const [leaderboardRes, recentVotesRes, castCountRes, myStatsRes] =
+  const [leaderboardRes, recentVotesRes, castCountRes, myProfileStatsRes] =
     await Promise.all([
       supabase.rpc("get_season_leaderboard", { p_season_id: season.id }),
       supabase
@@ -84,9 +90,24 @@ async function loadInitialRankingData() {
         .select("id", { count: "exact", head: true })
         .eq("season_id", season.id)
         .eq("voter_id", profile.id)
-        .eq("is_revoked", false),
-      supabase.rpc("get_my_season_stats", { p_season_id: season.id }),
+        .eq("is_revoked", false)
+        .eq("is_adm_adjustment", false),
+      supabase.rpc("get_member_profile_stats", {
+        p_target_id: profile.id,
+        p_season_id: season.id,
+      }),
     ]);
+
+  const parsedProfileStats =
+    (myProfileStatsRes.data ?? null) as MemberProfileStats | null;
+  const myStats: MySeasonStats | null = parsedProfileStats
+    ? {
+        top_fan: parsedProfileStats.top_fan,
+        top_hater: parsedProfileStats.top_hater,
+        distribution: parsedProfileStats.distribution,
+        today_extremes_used: parsedProfileStats.today_extremes_used,
+      }
+    : null;
 
   return {
     profile,
@@ -95,7 +116,8 @@ async function loadInitialRankingData() {
     leaderboard: leaderboardRes.data ?? [],
     recentVotes: recentVotesRes.data ?? [],
     votesCastCount: castCountRes.count ?? 0,
-    myStats: (myStatsRes.data ?? null) as MySeasonStats | null,
+    myStats,
+    myProfileStats: parsedProfileStats,
     serverNowIso,
   };
 }
@@ -112,6 +134,7 @@ export default async function HomePage() {
       initialMyRecentVotes={data.recentVotes}
       initialVotesCastCount={data.votesCastCount}
       initialMyStats={data.myStats}
+      initialMyProfileStats={data.myProfileStats}
       initialServerNow={data.serverNowIso}
     />
   );

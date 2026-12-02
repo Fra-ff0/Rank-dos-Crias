@@ -17,17 +17,28 @@ async function loadHallData() {
 
   const serverNowIso = new Date().toISOString();
 
-  const [profileRes, settingsRes, activeSeasonRes, closedSeasonsRes] =
-    await Promise.all([
-      supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
-      supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
-      supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
-      supabase
-        .from("seasons")
-        .select("*")
-        .eq("is_active", false)
-        .order("ended_at", { ascending: false }),
-    ]);
+  const [
+    profileRes,
+    settingsRes,
+    activeSeasonRes,
+    closedSeasonsRes,
+    badgesRes,
+    profilesRes,
+  ] = await Promise.all([
+    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
+    supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
+    supabase
+      .from("seasons")
+      .select("*")
+      .eq("is_active", false)
+      .order("ended_at", { ascending: false }),
+    supabase
+      .from("member_badges")
+      .select("*")
+      .order("created_at", { ascending: false }),
+    supabase.from("profiles").select("*").order("name", { ascending: true }),
+  ]);
 
   const profile = profileRes.data;
   if (!profile) {
@@ -51,6 +62,8 @@ async function loadHallData() {
     require_note_on_extreme: false,
     announcement_text: null,
     global_cooldown_reset_at: null,
+    featured_vote_id: null,
+    featured_vote_at: null,
     updated_at: serverNowIso,
   };
 
@@ -68,6 +81,8 @@ async function loadHallData() {
     activeSeason,
     settings,
     closedSeasons: closedSeasonsRes.data ?? [],
+    badges: badgesRes.data ?? [],
+    profiles: profilesRes.data ?? [profile],
   };
 }
 
@@ -80,6 +95,8 @@ export default async function HallPage() {
       initialActiveSeason={data.activeSeason}
       initialSettings={data.settings}
       initialClosedSeasons={data.closedSeasons}
+      initialBadges={data.badges}
+      initialProfiles={data.profiles}
     />
   );
 }

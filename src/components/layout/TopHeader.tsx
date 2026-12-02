@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Lock, ShieldCheck, Zap } from "lucide-react";
+import { NotificationsBell } from "@/components/layout/NotificationsBell";
 import { ResenhometroLogo } from "@/components/ui/ResenhometroLogo";
 import type { RealtimeConnectionStatus } from "@/hooks/useRealtimeRanking";
 
@@ -44,7 +45,7 @@ export function TopHeader({
           </div>
         </Link>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
               isReconnecting
@@ -59,6 +60,8 @@ export function TopHeader({
             />
             {isReconnecting ? "Sincronizando" : "Ao vivo"}
           </span>
+
+          <NotificationsBell />
 
           {showAdminShortcut && (
             <Link

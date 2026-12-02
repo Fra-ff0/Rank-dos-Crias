@@ -20,12 +20,15 @@ import {
   User,
   X,
 } from "lucide-react";
+import { BadgesGrid } from "@/components/ranking/BadgesGrid";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { compressAvatarToBlob } from "@/lib/avatar";
 import { triggerHaptic } from "@/lib/haptic";
 import { createClient } from "@/lib/supabase/client";
 import type {
+  AutoBadge,
   LeaderboardEntry,
+  MemberBadge,
   MySeasonStats,
   Profile,
   VoteWeight,
@@ -38,6 +41,8 @@ interface MyStatsModalProps {
   votesCastCount: number;
   weights: VoteWeight[];
   stats: MySeasonStats | null;
+  autoBadges?: AutoBadge[];
+  customBadges?: MemberBadge[];
   onClose: () => void;
   onProfileUpdated?: (updated: Profile) => void;
 }
@@ -55,6 +60,8 @@ export function MyStatsModal({
   votesCastCount,
   weights,
   stats,
+  autoBadges = [],
+  customBadges = [],
   onClose,
   onProfileUpdated,
 }: MyStatsModalProps) {
@@ -411,6 +418,15 @@ export function MyStatsModal({
                 </div>
               </div>
             )}
+
+            {/* Medalhas & Títulos permanentes */}
+            <div className="mt-3 rounded-2xl border border-white/10 bg-zinc-950/75 p-3.5">
+              <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                <Award className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                <span>Suas Medalhas & Títulos</span>
+              </div>
+              <BadgesGrid autoBadges={autoBadges} customBadges={customBadges} />
+            </div>
 
             {/* Editor colapsável de nome e avatar */}
             <div className="mt-4">

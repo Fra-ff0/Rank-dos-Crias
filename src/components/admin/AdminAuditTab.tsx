@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  Award,
   History,
   KeyRound,
   Megaphone,
@@ -9,6 +10,7 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   TimerReset,
   Trash2,
   Trophy,
@@ -88,6 +90,19 @@ function getActionMeta(action: string) {
         label: "Regras",
         Icon: Settings2,
         badgeClass: "border-emerald-400/25 bg-emerald-500/10 text-emerald-300",
+      };
+    case "badge_granted":
+    case "badge_revoked":
+      return {
+        label: "Medalha",
+        Icon: Award,
+        badgeClass: "border-violet-400/30 bg-violet-500/15 text-violet-300",
+      };
+    case "featured_vote_updated":
+      return {
+        label: "Destaque",
+        Icon: Sparkles,
+        badgeClass: "border-amber-400/30 bg-amber-500/15 text-amber-300",
       };
     default:
       return {
