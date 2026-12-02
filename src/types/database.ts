@@ -2,7 +2,11 @@ export type UserRole = "adm" | "co_adm" | "member";
 
 export type ExtremeType = "max" | "min" | null;
 
-export type RevokedReason = "self_undo" | "adm_moderation" | null;
+export type RevokedReason =
+  | "self_undo"
+  | "adm_moderation"
+  | "adm_season_reset"
+  | null;
 
 export type VoteWeight = {
   key: string;
@@ -17,6 +21,8 @@ export type Profile = {
   avatar_url: string | null;
   role: UserRole;
   is_active: boolean;
+  voting_muted_until: string | null;
+  cooldown_reset_at: string | null;
   created_at: string;
 };
 
@@ -59,6 +65,12 @@ export type PublicAppSettings = {
   cooldown_seconds: number;
   daily_extreme_limit: number;
   voting_locked: boolean;
+  double_points_active: boolean;
+  signups_locked: boolean;
+  allow_negative_scores: boolean;
+  require_note_on_extreme: boolean;
+  announcement_text: string | null;
+  global_cooldown_reset_at: string | null;
   updated_at: string;
 };
 
@@ -76,9 +88,20 @@ export type Vote = {
   value: number;
   extreme_type: ExtremeType;
   note: string | null;
+  is_adm_adjustment: boolean;
   is_revoked: boolean;
   revoked_by: string | null;
   revoked_reason: RevokedReason;
+  created_at: string;
+};
+
+export type AdminAuditLog = {
+  id: string;
+  actor_id: string | null;
+  actor_name: string;
+  action: string;
+  summary: string;
+  metadata: Record<string, unknown>;
   created_at: string;
 };
 
@@ -138,6 +161,13 @@ export type RpcErrorCode =
   | "FORBIDDEN_PROFILE_FIELD"
   | "LAST_ADM_REQUIRED"
   | "INVALID_WEIGHTS_JSON"
+  | "SIGNUPS_LOCKED"
+  | "VOTER_MUTED"
+  | "NOTE_REQUIRED_FOR_EXTREME"
+  | "INVALID_ADJUSTMENT"
+  | "CANNOT_DELETE_SELF"
+  | "SEASON_IS_ACTIVE"
+  | "PASSWORD_TOO_SHORT"
   | "UNKNOWN_ERROR";
 
 export const DEFAULT_WEIGHTS: VoteWeight[] = [
@@ -157,7 +187,14 @@ export type Database = {
     Tables: {
       profiles: {
         Row: Profile;
-        Insert: Omit<Profile, "created_at"> & { created_at?: string };
+        Insert: Omit<
+          Profile,
+          "created_at" | "voting_muted_until" | "cooldown_reset_at"
+        > & {
+          created_at?: string;
+          voting_muted_until?: string | null;
+          cooldown_reset_at?: string | null;
+        };
         Update: Partial<Omit<Profile, "id" | "created_at">>;
         Relationships: [];
       };
@@ -187,14 +224,32 @@ export type Database = {
       };
       votes: {
         Row: Vote;
-        Insert: Omit<Vote, "id" | "created_at" | "is_revoked" | "revoked_by" | "revoked_reason"> & {
+        Insert: Omit<
+          Vote,
+          | "id"
+          | "created_at"
+          | "is_adm_adjustment"
+          | "is_revoked"
+          | "revoked_by"
+          | "revoked_reason"
+        > & {
           id?: string;
           created_at?: string;
+          is_adm_adjustment?: boolean;
           is_revoked?: boolean;
           revoked_by?: string | null;
           revoked_reason?: RevokedReason;
         };
         Update: Partial<Pick<Vote, "is_revoked" | "revoked_by" | "revoked_reason">>;
+        Relationships: [];
+      };
+      admin_audit_logs: {
+        Row: AdminAuditLog;
+        Insert: Omit<AdminAuditLog, "id" | "created_at"> & {
+          id?: string;
+          created_at?: string;
+        };
+        Update: Partial<Omit<AdminAuditLog, "id" | "created_at">>;
         Relationships: [];
       };
     };
@@ -247,6 +302,77 @@ export type Database = {
           p_next_season_name: string;
         };
         Returns: CloseSeasonResponse;
+      };
+      adm_adjust_score: {
+        Args: {
+          p_target_id: string;
+          p_points: number;
+          p_reason: string;
+        };
+        Returns: Vote;
+      };
+      adm_rename_active_season: {
+        Args: {
+          p_new_name: string;
+        };
+        Returns: Season;
+      };
+      adm_reset_active_season: {
+        Args: Record<string, never>;
+        Returns: {
+          season_id: number;
+          revoked_count: number;
+        };
+      };
+      adm_delete_archived_season: {
+        Args: {
+          p_season_id: number;
+        };
+        Returns: {
+          deleted_id: number;
+        };
+      };
+      adm_update_member_profile: {
+        Args: {
+          p_member_id: string;
+          p_name: string;
+          p_clear_avatar?: boolean;
+        };
+        Returns: Profile;
+      };
+      adm_set_member_mute: {
+        Args: {
+          p_member_id: string;
+          p_minutes: number;
+        };
+        Returns: Profile;
+      };
+      adm_reset_cooldown: {
+        Args: {
+          p_member_id?: string | null;
+        };
+        Returns: {
+          scope: string;
+          reset_at: string;
+        };
+      };
+      adm_reset_member_password: {
+        Args: {
+          p_member_id: string;
+          p_new_password: string;
+        };
+        Returns: {
+          updated: boolean;
+        };
+      };
+      adm_delete_member: {
+        Args: {
+          p_member_id: string;
+        };
+        Returns: {
+          deleted_id: string;
+          auth_deleted: boolean;
+        };
       };
     };
     Enums: {

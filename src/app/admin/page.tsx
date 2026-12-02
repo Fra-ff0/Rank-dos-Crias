@@ -17,14 +17,31 @@ async function loadAdminData() {
 
   const serverNowIso = new Date().toISOString();
 
-  const [profileRes, pubRes, admSettingsRes, seasonRes, membersRes] =
-    await Promise.all([
-      supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
-      supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
-      supabase.from("app_settings").select("*").eq("id", 1).maybeSingle(),
-      supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
-      supabase.from("profiles").select("*").order("name", { ascending: true }),
-    ]);
+  const [
+    profileRes,
+    pubRes,
+    admSettingsRes,
+    seasonRes,
+    archivedSeasonsRes,
+    membersRes,
+    auditLogsRes,
+  ] = await Promise.all([
+    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
+    supabase.from("app_settings").select("*").eq("id", 1).maybeSingle(),
+    supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
+    supabase
+      .from("seasons")
+      .select("*")
+      .eq("is_active", false)
+      .order("ended_at", { ascending: false }),
+    supabase.from("profiles").select("*").order("name", { ascending: true }),
+    supabase
+      .from("admin_audit_logs")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(60),
+  ]);
 
   const profile = profileRes.data;
   if (!profile) {
@@ -46,6 +63,12 @@ async function loadAdminData() {
     cooldown_seconds: 180,
     daily_extreme_limit: 0,
     voting_locked: false,
+    double_points_active: false,
+    signups_locked: false,
+    allow_negative_scores: false,
+    require_note_on_extreme: false,
+    announcement_text: null,
+    global_cooldown_reset_at: null,
     updated_at: serverNowIso,
   };
 
@@ -61,9 +84,12 @@ async function loadAdminData() {
   return {
     profile,
     season,
+    archivedSeasons: archivedSeasonsRes.data ?? [],
     admSettings: profile.role === "adm" ? (admSettingsRes.data ?? null) : null,
     publicSettings,
     members: membersRes.data ?? [profile],
+    auditLogs: auditLogsRes.data ?? [],
+    serverNowIso,
   };
 }
 
@@ -74,9 +100,12 @@ export default async function AdminPage() {
     <AdminPanelClient
       currentUserProfile={data.profile}
       initialSeason={data.season}
+      initialArchivedSeasons={data.archivedSeasons}
       initialSettings={data.admSettings}
       initialPublicSettings={data.publicSettings}
       initialMembers={data.members}
+      initialAuditLogs={data.auditLogs}
+      initialServerNow={data.serverNowIso}
     />
   );
 }

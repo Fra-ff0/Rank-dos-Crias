@@ -8,6 +8,7 @@ interface AppShellProps {
   groupName?: string;
   seasonName?: string;
   votingLocked?: boolean;
+  doublePointsActive?: boolean;
   showAdminShortcut?: boolean;
   realtimeStatus?: RealtimeConnectionStatus;
 }
@@ -17,24 +18,29 @@ export function AppShell({
   groupName,
   seasonName,
   votingLocked = false,
+  doublePointsActive = false,
   showAdminShortcut = false,
   realtimeStatus = "live",
 }: AppShellProps) {
+  const topPadding =
+    votingLocked && doublePointsActive
+      ? "pt-36"
+      : votingLocked || doublePointsActive
+        ? "pt-28"
+        : "pt-20";
+
   return (
     <div className="relative min-h-dvh bg-[#09090B] text-zinc-50">
       <TopHeader
         groupName={groupName}
         seasonName={seasonName}
         votingLocked={votingLocked}
+        doublePointsActive={doublePointsActive}
         showAdminShortcut={showAdminShortcut}
         realtimeStatus={realtimeStatus}
       />
 
-      <main
-        className={`mx-auto max-w-lg px-4 pb-28 ${
-          votingLocked ? "pt-28" : "pt-20"
-        }`}
-      >
+      <main className={`mx-auto max-w-lg px-4 pb-28 ${topPadding}`}>
         <div className="pt-safe pb-safe">
           <PwaInstallBanner />
           {children}

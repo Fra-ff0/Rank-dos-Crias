@@ -1,41 +1,30 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  Activity,
   AlertCircle,
-  Award,
-  Check,
+  ArrowRight,
   CheckCircle2,
-  Clock,
-  Copy,
-  Eye,
-  EyeOff,
-  Flag,
-  KeyRound,
-  Loader2,
-  Lock,
-  Plus,
-  Save,
+  History,
+  Settings2,
   ShieldCheck,
-  Sliders,
-  Trash2,
   Trophy,
-  Unlock,
   Users,
-  X,
 } from "lucide-react";
+import { AdminAuditTab } from "@/components/admin/AdminAuditTab";
+import { AdminMembersTab } from "@/components/admin/AdminMembersTab";
+import { AdminSeasonsTab } from "@/components/admin/AdminSeasonsTab";
+import { AdminSettingsTab } from "@/components/admin/AdminSettingsTab";
 import { AppShell } from "@/components/layout/AppShell";
-import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useRealtimeRanking } from "@/hooks/useRealtimeRanking";
 import { parseRpcError } from "@/lib/errors";
 import { triggerHaptic } from "@/lib/haptic";
 import { createClient } from "@/lib/supabase/client";
 import type {
+  AdminAuditLog,
   AppSettings,
-  CloseSeasonResponse,
   Profile,
   PublicAppSettings,
   Season,
@@ -43,367 +32,595 @@ import type {
   VoteWeight,
 } from "@/types/database";
 
+type AdminTab = "rules" | "members" | "seasons" | "audit";
+
+type InstantToggleField =
+  | "voting_locked"
+  | "double_points_active"
+  | "signups_locked"
+  | "allow_negative_scores"
+  | "require_note_on_extreme";
+
 interface AdminPanelClientProps {
   currentUserProfile: Profile;
   initialSeason: Season;
+  initialArchivedSeasons: Season[];
   initialSettings: AppSettings | null;
   initialPublicSettings: PublicAppSettings;
   initialMembers: Profile[];
-}
-
-interface EditableWeight {
-  key: string;
-  label: string;
-  valueInput: string;
-  color: string;
-}
-
-function toEditableWeights(weights: VoteWeight[]): EditableWeight[] {
-  return weights.map((w) => ({
-    key: w.key,
-    label: w.label,
-    valueInput: String(w.value),
-    color: w.color,
-  }));
+  initialAuditLogs: AdminAuditLog[];
+  initialServerNow: string;
 }
 
 export function AdminPanelClient({
   currentUserProfile,
   initialSeason,
+  initialArchivedSeasons,
   initialSettings,
   initialPublicSettings,
   initialMembers,
+  initialAuditLogs,
+  initialServerNow,
 }: AdminPanelClientProps) {
   const isFullAdm = currentUserProfile.role === "adm";
 
+  const [activeTab, setActiveTab] = useState<AdminTab>("rules");
   const [season, setSeason] = useState<Season>(initialSeason);
-  const [publicSettings, setPublicSettings] = useState<PublicAppSettings>(
-    initialPublicSettings
+  const [archivedSeasons, setArchivedSeasons] = useState<Season[]>(
+    initialArchivedSeasons
   );
+  const [settings, setSettings] = useState<AppSettings | null>(initialSettings);
+  const [publicSettings, setPublicSettings] =
+    useState<PublicAppSettings>(initialPublicSettings);
   const [members, setMembers] = useState<Profile[]>(initialMembers);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>(initialAuditLogs);
 
-  const [votingLocked, setVotingLocked] = useState<boolean>(
-    initialSettings?.voting_locked ?? initialPublicSettings.voting_locked
-  );
-  const [groupName, setGroupName] = useState<string>(
-    initialSettings?.group_name ?? initialPublicSettings.group_name
-  );
-  const [inviteCode, setInviteCode] = useState<string>(
-    initialSettings?.invite_code ?? ""
-  );
-  const [showInvite, setShowInvite] = useState(false);
-  const [copiedInvite, setCopiedInvite] = useState(false);
-
-  const [cooldownInput, setCooldownInput] = useState<string>(
-    String(initialSettings?.cooldown_seconds ?? initialPublicSettings.cooldown_seconds)
-  );
-  const [extremeLimitInput, setExtremeLimitInput] = useState<string>(
-    String(
-      initialSettings?.daily_extreme_limit ??
-        initialPublicSettings.daily_extreme_limit
-    )
-  );
-  const [weights, setWeights] = useState<EditableWeight[]>(() =>
-    toEditableWeights(
-      initialSettings?.weights_json ?? initialPublicSettings.weights_json
-    )
-  );
-
-  const [togglingLock, setTogglingLock] = useState(false);
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [updatingMemberId, setUpdatingMemberId] = useState<string | null>(null);
-  const [closeModalOpen, setCloseModalOpen] = useState(false);
-  const [nextSeasonName, setNextSeasonName] = useState(
-    `Temporada ${initialSeason.id + 1}`
-  );
-  const [closingSeason, setClosingSeason] = useState(false);
-  const [lastArchivedSeasonName, setLastArchivedSeasonName] = useState<string | null>(
-    null
-  );
+  const [nowMs, setNowMs] = useState(() => Date.parse(initialServerNow));
   const [banner, setBanner] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
-  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showBanner = useCallback((type: "success" | "error", text: string) => {
-    setBanner({ type, text });
-    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
-    bannerTimerRef.current = setTimeout(() => {
-      setBanner(null);
-    }, 4000);
-  }, []);
+  const [togglingKey, setTogglingKey] = useState<InstantToggleField | null>(null);
+  const [savingRules, setSavingRules] = useState(false);
+  const [resettingGlobalCooldown, setResettingGlobalCooldown] = useState(false);
+  const [memberBusyKey, setMemberBusyKey] = useState<string | null>(null);
+  const [renamingSeason, setRenamingSeason] = useState(false);
+  const [resettingSeason, setResettingSeason] = useState(false);
+  const [closingSeason, setClosingSeason] = useState(false);
+  const [deletingSeasonId, setDeletingSeasonId] = useState<number | null>(null);
+  const [refreshingAudit, setRefreshingAudit] = useState(false);
+
+  const hasMutedMember = members.some(
+    (m) => m.voting_muted_until && Date.parse(m.voting_muted_until) > nowMs
+  );
+
+  useEffect(() => {
+    if (!hasMutedMember && activeTab !== "audit") return;
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, hasMutedMember ? 1000 : 30000);
+    return () => clearInterval(interval);
+  }, [activeTab, hasMutedMember]);
+
+  const showBanner = useCallback(
+    (type: "success" | "error", text: string) => {
+      setBanner({ type, text });
+    },
+    []
+  );
 
   const syncAdmin = useCallback(async () => {
     const supabase = createClient();
-
-    const [pubRes, seasonRes, membersRes] = await Promise.all([
+    const [
+      pubRes,
+      admRes,
+      seasonRes,
+      archivedRes,
+      membersRes,
+      auditRes,
+    ] = await Promise.all([
       supabase.from("public_app_settings").select("*").eq("id", 1).maybeSingle(),
+      isFullAdm
+        ? supabase.from("app_settings").select("*").eq("id", 1).maybeSingle()
+        : Promise.resolve({ data: null }),
       supabase.from("seasons").select("*").eq("is_active", true).maybeSingle(),
+      supabase
+        .from("seasons")
+        .select("*")
+        .eq("is_active", false)
+        .order("ended_at", { ascending: false }),
       supabase.from("profiles").select("*").order("name", { ascending: true }),
+      supabase
+        .from("admin_audit_logs")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(60),
     ]);
 
-    if (pubRes.data) {
-      setPublicSettings(pubRes.data);
-      setVotingLocked(pubRes.data.voting_locked);
-    }
+    if (pubRes.data) setPublicSettings(pubRes.data);
+    if (admRes.data) setSettings(admRes.data);
     if (seasonRes.data) setSeason(seasonRes.data);
+    if (archivedRes.data) setArchivedSeasons(archivedRes.data);
     if (membersRes.data) setMembers(membersRes.data);
-  }, []);
+    if (auditRes.data) setAuditLogs(auditRes.data);
+  }, [isFullAdm]);
 
   const { status: realtimeStatus } = useRealtimeRanking({
     onSyncNeeded: syncAdmin,
   });
 
-  async function handleToggleVotingLocked() {
-    if (!isFullAdm || togglingLock) return;
-    const nextLocked = !votingLocked;
-    setTogglingLock(true);
-    setVotingLocked(nextLocked);
-    triggerHaptic(20);
-
-    const supabase = createClient();
-    const { error } = await supabase
-      .from("app_settings")
-      .update({ voting_locked: nextLocked })
-      .eq("id", 1);
-
-    setTogglingLock(false);
-
-    if (error) {
-      setVotingLocked(!nextLocked);
-      showBanner("error", parseRpcError(error).message);
-      return;
-    }
-
-    setPublicSettings((prev) => ({ ...prev, voting_locked: nextLocked }));
-    showBanner(
-      "success",
-      nextLocked ? "Votações pausadas para todo o grupo." : "Votações liberadas!"
-    );
-  }
-
-  async function handleCopyInvite() {
-    if (!inviteCode) return;
-    try {
-      await navigator.clipboard.writeText(inviteCode);
-      setCopiedInvite(true);
-      triggerHaptic(15);
-      setTimeout(() => setCopiedInvite(false), 2000);
-    } catch {
-      showBanner("error", "Não foi possível copiar o código.");
-    }
-  }
-
-  function updateWeightField(
-    index: number,
-    field: keyof EditableWeight,
-    value: string
+  // 1. Chaves instantâneas (Regras)
+  async function handleInstantToggle(
+    field: InstantToggleField,
+    nextValue: boolean
   ) {
-    setWeights((prev) =>
-      prev.map((item, idx) => (idx === index ? { ...item, [field]: value } : item))
-    );
-  }
+    if (!isFullAdm || !settings || togglingKey) return;
+    setTogglingKey(field);
+    triggerHaptic(15);
 
-  function handleAddWeight() {
-    if (weights.length >= 10) return;
-    setWeights((prev) => [
-      ...prev,
-      {
-        key: `nivel_${Date.now()}`,
-        label: `Nível ${prev.length + 1}`,
-        valueInput: "0",
-        color: "#38BDF8",
-      },
-    ]);
-  }
-
-  function handleRemoveWeight(index: number) {
-    if (weights.length <= 2) return;
-    setWeights((prev) => prev.filter((_, idx) => idx !== index));
-  }
-
-  async function handleSaveSettings(e: React.FormEvent) {
-    e.preventDefault();
-    if (!isFullAdm || savingSettings) return;
-
-    const cleanGroupName = groupName.trim();
-    const cleanInvite = inviteCode.trim().toUpperCase();
-    const parsedCooldown = Number.parseInt(cooldownInput, 10);
-    const parsedLimit = Number.parseInt(extremeLimitInput, 10);
-
-    if (cleanGroupName.length < 2) {
-      showBanner("error", "O nome do grupo deve ter pelo menos 2 caracteres.");
-      return;
-    }
-    if (cleanInvite.length < 4) {
-      showBanner("error", "O código de convite precisa ter pelo menos 4 caracteres.");
-      return;
-    }
-    if (Number.isNaN(parsedCooldown) || parsedCooldown < 0 || parsedCooldown > 86400) {
-      showBanner("error", "Cooldown deve estar entre 0 e 86400 segundos.");
-      return;
-    }
-    if (Number.isNaN(parsedLimit) || parsedLimit < 0 || parsedLimit > 1000) {
-      showBanner("error", "Cota diária deve estar entre 0 e 1000.");
-      return;
-    }
-
-    const normalizedWeights: VoteWeight[] = [];
-    for (const item of weights) {
-      const label = item.label.trim();
-      const val = Number.parseInt(item.valueInput, 10);
-      if (!label) {
-        showBanner("error", "Todos os níveis precisam de um rótulo.");
-        return;
-      }
-      if (Number.isNaN(val)) {
-        showBanner("error", `Valor numérico inválido em "${label}".`);
-        return;
-      }
-      normalizedWeights.push({
-        key: item.key,
-        label,
-        value: val,
-        color: item.color,
-      });
-    }
-
-    setSavingSettings(true);
-    triggerHaptic(20);
+    const patch: Partial<Pick<AppSettings, InstantToggleField>> =
+      field === "voting_locked"
+        ? { voting_locked: nextValue }
+        : field === "double_points_active"
+          ? { double_points_active: nextValue }
+          : field === "signups_locked"
+            ? { signups_locked: nextValue }
+            : field === "allow_negative_scores"
+              ? { allow_negative_scores: nextValue }
+              : { require_note_on_extreme: nextValue };
 
     const supabase = createClient();
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("app_settings")
-      .update({
-        group_name: cleanGroupName,
-        invite_code: cleanInvite,
-        cooldown_seconds: parsedCooldown,
-        daily_extreme_limit: parsedLimit,
-        weights_json: normalizedWeights,
-      })
-      .eq("id", 1);
+      .update(patch)
+      .eq("id", 1)
+      .select("*")
+      .single();
 
-    setSavingSettings(false);
+    setTogglingKey(null);
+
+    if (error || !data) {
+      triggerHaptic([30, 40, 30]);
+      showBanner(
+        "error",
+        error ? parseRpcError(error).message : "Erro ao atualizar regra."
+      );
+      return;
+    }
+
+    setSettings(data);
+    setPublicSettings((prev) => ({ ...prev, [field]: nextValue }));
+    void syncAdmin();
+
+    const labels: Record<InstantToggleField, [string, string]> = {
+      voting_locked: ["Votações pausadas.", "Votações liberadas."],
+      double_points_active: [
+        "Modo Resenha em Dobro (2×) ativado!",
+        "Modo Resenha em Dobro desativado.",
+      ],
+      signups_locked: [
+        "Novos cadastros travados.",
+        "Novos cadastros liberados.",
+      ],
+      allow_negative_scores: [
+        "Pontuação negativa liberada no placar.",
+        "Piso zero ativado no placar.",
+      ],
+      require_note_on_extreme: [
+        "Motivo escrito agora é obrigatório em extremos.",
+        "Motivo voltou a ser opcional em extremos.",
+      ],
+    };
+
+    showBanner("success", nextValue ? labels[field][0] : labels[field][1]);
+  }
+
+  // 2. Salvar regras editáveis + Mural + Pesos
+  async function handleSaveRules(payload: {
+    group_name: string;
+    invite_code: string;
+    announcement_text: string | null;
+    cooldown_seconds: number;
+    daily_extreme_limit: number;
+    weights_json: VoteWeight[];
+  }): Promise<boolean> {
+    if (!isFullAdm) return false;
+    setSavingRules(true);
+
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("app_settings")
+      .update(payload)
+      .eq("id", 1)
+      .select("*")
+      .single();
+
+    setSavingRules(false);
+
+    if (error || !data) {
+      triggerHaptic([30, 40, 30]);
+      showBanner(
+        "error",
+        error ? parseRpcError(error).message : "Erro ao salvar configurações."
+      );
+      return false;
+    }
+
+    triggerHaptic(25);
+    setSettings(data);
+    setPublicSettings({
+      id: data.id,
+      group_name: data.group_name,
+      weights_json: data.weights_json,
+      cooldown_seconds: data.cooldown_seconds,
+      daily_extreme_limit: data.daily_extreme_limit,
+      voting_locked: data.voting_locked,
+      double_points_active: data.double_points_active,
+      signups_locked: data.signups_locked,
+      allow_negative_scores: data.allow_negative_scores,
+      require_note_on_extreme: data.require_note_on_extreme,
+      announcement_text: data.announcement_text,
+      global_cooldown_reset_at: data.global_cooldown_reset_at,
+      updated_at: data.updated_at,
+    });
+    showBanner("success", "Configurações salvas e aplicadas em tempo real.");
+    void syncAdmin();
+    return true;
+  }
+
+  async function handleResetGlobalCooldown() {
+    if (!isFullAdm || resettingGlobalCooldown) return;
+    setResettingGlobalCooldown(true);
+    const supabase = createClient();
+    const { error } = await supabase.rpc("adm_reset_cooldown", {
+      p_member_id: null,
+    });
+    setResettingGlobalCooldown(false);
 
     if (error) {
+      triggerHaptic([30, 40, 30]);
       showBanner("error", parseRpcError(error).message);
       return;
     }
 
-    setInviteCode(cleanInvite);
-    setGroupName(cleanGroupName);
-    setPublicSettings((prev) => ({
-      ...prev,
-      group_name: cleanGroupName,
-      cooldown_seconds: parsedCooldown,
-      daily_extreme_limit: parsedLimit,
-      weights_json: normalizedWeights,
-    }));
-    showBanner("success", "Configurações salvas e aplicadas em tempo real!");
+    triggerHaptic(25);
+    showBanner("success", "Cooldown resetado para todo o grupo agora.");
+    void syncAdmin();
   }
 
-  async function handleRoleChange(member: Profile, nextRole: UserRole) {
-    if (!isFullAdm || member.role === nextRole) return;
-    setUpdatingMemberId(member.id);
-    const prevRole = member.role;
-
-    setMembers((prev) =>
-      prev.map((m) => (m.id === member.id ? { ...m, role: nextRole } : m))
-    );
-
+  // 3. Ações de Membros
+  async function handleRoleChange(memberId: string, nextRole: UserRole) {
+    setMemberBusyKey(`role:${memberId}`);
     const supabase = createClient();
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("profiles")
       .update({ role: nextRole })
-      .eq("id", member.id);
+      .eq("id", memberId)
+      .select("*")
+      .single();
+    setMemberBusyKey(null);
 
-    setUpdatingMemberId(null);
-
-    if (error) {
-      setMembers((prev) =>
-        prev.map((m) => (m.id === member.id ? { ...m, role: prevRole } : m))
+    if (error || !data) {
+      triggerHaptic([30, 40, 30]);
+      showBanner(
+        "error",
+        error ? parseRpcError(error).message : "Não foi possível alterar o cargo."
       );
-      showBanner("error", parseRpcError(error).message);
       return;
     }
 
-    showBanner("success", `Papel de ${member.name} atualizado.`);
+    triggerHaptic(18);
+    setMembers((prev) => prev.map((m) => (m.id === memberId ? data : m)));
+    showBanner("success", `Cargo de ${data.name} atualizado.`);
+    void syncAdmin();
   }
 
   async function handleToggleActive(member: Profile) {
-    if (!isFullAdm) return;
-    setUpdatingMemberId(member.id);
-    const nextActive = !member.is_active;
-
-    setMembers((prev) =>
-      prev.map((m) => (m.id === member.id ? { ...m, is_active: nextActive } : m))
-    );
-
+    setMemberBusyKey(`active:${member.id}`);
     const supabase = createClient();
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("profiles")
-      .update({ is_active: nextActive })
-      .eq("id", member.id);
+      .update({ is_active: !member.is_active })
+      .eq("id", member.id)
+      .select("*")
+      .single();
+    setMemberBusyKey(null);
 
-    setUpdatingMemberId(null);
+    if (error || !data) {
+      triggerHaptic([30, 40, 30]);
+      showBanner(
+        "error",
+        error ? parseRpcError(error).message : "Erro ao atualizar status."
+      );
+      return;
+    }
+
+    triggerHaptic(18);
+    setMembers((prev) => prev.map((m) => (m.id === member.id ? data : m)));
+    showBanner(
+      "success",
+      data.is_active
+        ? `${data.name} foi reativado no grupo.`
+        : `${data.name} teve o acesso suspenso.`
+    );
+    void syncAdmin();
+  }
+
+  async function handleAdjustScore(
+    memberId: string,
+    points: number,
+    reason: string
+  ): Promise<boolean> {
+    setMemberBusyKey(`adjust:${memberId}`);
+    const supabase = createClient();
+    const { error } = await supabase.rpc("adm_adjust_score", {
+      p_target_id: memberId,
+      p_points: points,
+      p_reason: reason,
+    });
+    setMemberBusyKey(null);
 
     if (error) {
-      setMembers((prev) =>
-        prev.map((m) => (m.id === member.id ? { ...m, is_active: !nextActive } : m))
+      triggerHaptic([30, 40, 30]);
+      showBanner("error", parseRpcError(error).message);
+      return false;
+    }
+
+    triggerHaptic(25);
+    const formatted = points > 0 ? `+${points}` : `${points}`;
+    showBanner("success", `Ajuste ADM (${formatted} pts) registrado no placar.`);
+    void syncAdmin();
+    return true;
+  }
+
+  async function handleSetMute(
+    memberId: string,
+    minutes: number
+  ): Promise<boolean> {
+    setMemberBusyKey(`mute:${memberId}`);
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc("adm_set_member_mute", {
+      p_member_id: memberId,
+      p_minutes: minutes,
+    });
+    setMemberBusyKey(null);
+
+    if (error || !data) {
+      triggerHaptic([30, 40, 30]);
+      showBanner(
+        "error",
+        error ? parseRpcError(error).message : "Erro ao atualizar castigo."
       );
+      return false;
+    }
+
+    triggerHaptic(20);
+    setNowMs(Date.now());
+    setMembers((prev) => prev.map((m) => (m.id === memberId ? data : m)));
+    showBanner(
+      "success",
+      minutes === 0
+        ? `Castigo de ${data.name} removido.`
+        : `${data.name} silenciado na votação por ${minutes} min.`
+    );
+    void syncAdmin();
+    return true;
+  }
+
+  async function handleResetMemberCooldown(memberId: string) {
+    setMemberBusyKey(`cooldown:${memberId}`);
+    const supabase = createClient();
+    const { error } = await supabase.rpc("adm_reset_cooldown", {
+      p_member_id: memberId,
+    });
+    setMemberBusyKey(null);
+
+    if (error) {
+      triggerHaptic([30, 40, 30]);
       showBanner("error", parseRpcError(error).message);
       return;
     }
 
-    showBanner(
-      "success",
-      nextActive ? `${member.name} reativado.` : `${member.name} suspenso.`
-    );
+    triggerHaptic(20);
+    showBanner("success", "Cooldown do participante zerado agora.");
+    void syncAdmin();
   }
 
-  async function handleCloseSeason(e: React.FormEvent) {
-    e.preventDefault();
-    if (!isFullAdm || closingSeason) return;
+  async function handleUpdateMemberProfile(
+    memberId: string,
+    name: string,
+    clearAvatar: boolean
+  ): Promise<boolean> {
+    setMemberBusyKey(`profile:${memberId}`);
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc("adm_update_member_profile", {
+      p_member_id: memberId,
+      p_name: name,
+      p_clear_avatar: clearAvatar,
+    });
+    setMemberBusyKey(null);
 
-    const cleanNextName = nextSeasonName.trim();
-    if (!cleanNextName) {
-      showBanner("error", "Digite o nome da próxima temporada.");
-      return;
+    if (error || !data) {
+      triggerHaptic([30, 40, 30]);
+      showBanner(
+        "error",
+        error ? parseRpcError(error).message : "Erro ao editar perfil."
+      );
+      return false;
     }
 
-    setClosingSeason(true);
-    triggerHaptic(30);
+    triggerHaptic(20);
+    setMembers((prev) => prev.map((m) => (m.id === memberId ? data : m)));
+    showBanner("success", `Perfil de ${data.name} atualizado.`);
+    void syncAdmin();
+    return true;
+  }
 
+  async function handleResetMemberPassword(
+    memberId: string,
+    newPassword: string
+  ): Promise<boolean> {
+    setMemberBusyKey(`password:${memberId}`);
+    const supabase = createClient();
+    const { error } = await supabase.rpc("adm_reset_member_password", {
+      p_member_id: memberId,
+      p_new_password: newPassword,
+    });
+    setMemberBusyKey(null);
+
+    if (error) {
+      triggerHaptic([30, 40, 30]);
+      showBanner("error", parseRpcError(error).message);
+      return false;
+    }
+
+    triggerHaptic(25);
+    showBanner("success", "Senha temporária definida com sucesso.");
+    void syncAdmin();
+    return true;
+  }
+
+  async function handleDeleteMember(memberId: string): Promise<boolean> {
+    setMemberBusyKey(`delete:${memberId}`);
+    const supabase = createClient();
+    const { error } = await supabase.rpc("adm_delete_member", {
+      p_member_id: memberId,
+    });
+    setMemberBusyKey(null);
+
+    if (error) {
+      triggerHaptic([30, 40, 30]);
+      showBanner("error", parseRpcError(error).message);
+      return false;
+    }
+
+    triggerHaptic(25);
+    setMembers((prev) => prev.filter((m) => m.id !== memberId));
+    showBanner("success", "Conta e registros do participante removidos.");
+    void syncAdmin();
+    return true;
+  }
+
+  // 4. Ações de Temporadas
+  async function handleRenameSeason(newName: string): Promise<boolean> {
+    setRenamingSeason(true);
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc("adm_rename_active_season", {
+      p_new_name: newName,
+    });
+    setRenamingSeason(false);
+
+    if (error || !data) {
+      triggerHaptic([30, 40, 30]);
+      showBanner(
+        "error",
+        error ? parseRpcError(error).message : "Erro ao renomear temporada."
+      );
+      return false;
+    }
+
+    triggerHaptic(20);
+    setSeason(data);
+    showBanner("success", `Temporada renomeada para "${data.name}".`);
+    void syncAdmin();
+    return true;
+  }
+
+  async function handleResetSeasonScore(): Promise<boolean> {
+    setResettingSeason(true);
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc("adm_reset_active_season", {});
+    setResettingSeason(false);
+
+    if (error) {
+      triggerHaptic([30, 40, 30]);
+      showBanner("error", parseRpcError(error).message);
+      return false;
+    }
+
+    triggerHaptic(25);
+    const count = data?.revoked_count ?? 0;
+    showBanner(
+      "success",
+      `Placar zerado (${count} registro(s) anulado(s)).`
+    );
+    void syncAdmin();
+    return true;
+  }
+
+  async function handleCloseSeason(nextName: string): Promise<boolean> {
+    setClosingSeason(true);
     const supabase = createClient();
     const { data, error } = await supabase.rpc("adm_close_season", {
-      p_next_season_name: cleanNextName,
+      p_next_season_name: nextName,
     });
-
     setClosingSeason(false);
 
     if (error || !data) {
-      showBanner("error", parseRpcError(error).message);
-      return;
+      triggerHaptic([30, 40, 30]);
+      showBanner(
+        "error",
+        error ? parseRpcError(error).message : "Erro ao encerrar temporada."
+      );
+      return false;
     }
 
-    const res = data as unknown as CloseSeasonResponse;
-    setLastArchivedSeasonName(res.closed_season.name);
-    setSeason(res.next_season);
-    setNextSeasonName(`Temporada ${res.next_season.id + 1}`);
-    setCloseModalOpen(false);
+    triggerHaptic([20, 40, 20]);
+    setSeason(data.next_season);
+    setArchivedSeasons((prev) => [data.closed_season, ...prev]);
     showBanner(
       "success",
-      `${res.closed_season.name} arquivada no Hall da Fama! ${res.next_season.name} iniciada.`
+      `${data.closed_season.name} arquivada! ${data.next_season.name} começou.`
     );
+    void syncAdmin();
+    return true;
   }
+
+  async function handleDeleteArchivedSeason(seasonId: number): Promise<boolean> {
+    setDeletingSeasonId(seasonId);
+    const supabase = createClient();
+    const { error } = await supabase.rpc("adm_delete_archived_season", {
+      p_season_id: seasonId,
+    });
+    setDeletingSeasonId(null);
+
+    if (error) {
+      triggerHaptic([30, 40, 30]);
+      showBanner("error", parseRpcError(error).message);
+      return false;
+    }
+
+    triggerHaptic(20);
+    setArchivedSeasons((prev) => prev.filter((s) => s.id !== seasonId));
+    showBanner("success", "Temporada removida do Hall da Fama.");
+    void syncAdmin();
+    return true;
+  }
+
+  async function handleRefreshAudit() {
+    setRefreshingAudit(true);
+    try {
+      await syncAdmin();
+    } finally {
+      setRefreshingAudit(false);
+    }
+  }
+
+  const tabs: Array<{ id: AdminTab; label: string; Icon: typeof Settings2 }> = [
+    { id: "rules", label: "Regras", Icon: Settings2 },
+    { id: "members", label: "Membros", Icon: Users },
+    { id: "seasons", label: "Temporadas", Icon: Trophy },
+    { id: "audit", label: "Auditoria", Icon: History },
+  ];
 
   return (
     <AppShell
       groupName={publicSettings.group_name}
       seasonName={season.name}
-      votingLocked={votingLocked}
-      showAdminShortcut={true}
+      votingLocked={publicSettings.voting_locked}
+      doublePointsActive={publicSettings.double_points_active}
+      showAdminShortcut
       realtimeStatus={realtimeStatus}
     >
       <div className="space-y-4">
@@ -414,13 +631,13 @@ export function AdminPanelClient({
             </h2>
             <p className="text-xs text-zinc-400">
               {isFullAdm
-                ? "Controle total de regras, notas e participantes"
-                : "Modo Co-ADM · Moderação de votos no Feed"}
+                ? "Controle total de regras, membros, temporadas e auditoria"
+                : "Modo Co-ADM: moderação no Feed e histórico de auditoria"}
             </p>
           </div>
-          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            {isFullAdm ? "ADM" : "Co-ADM"}
+            {isFullAdm ? "ADM Total" : "Co-ADM"}
           </span>
         </div>
 
@@ -448,496 +665,119 @@ export function AdminPanelClient({
         </AnimatePresence>
 
         {!isFullAdm ? (
-          <div className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900/75 p-5">
-            <p className="text-sm font-semibold text-zinc-100">
-              Permissões de Co-ADM
-            </p>
-            <p className="text-xs leading-relaxed text-zinc-400">
-              Como Co-ADM, você pode anular qualquer voto irregular diretamente no{" "}
-              <strong className="text-zinc-200">Feed Público</strong>. Edição de
-              pesos, código de convite, trava global e papéis ficam restritos ao ADM
-              principal.
-            </p>
-            <Link
-              href="/feed"
-              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 text-sm font-bold text-zinc-950"
-            >
-              <Activity className="h-4 w-4" aria-hidden="true" />
-              <span>Ir para o Feed Público</span>
-            </Link>
+          <div className="space-y-4">
+            <div className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900/75 p-4">
+              <p className="text-sm leading-relaxed text-zinc-200">
+                Como <strong>Co-ADM</strong>, você pode anular votos suspeitos diretamente na aba{" "}
+                <strong className="text-emerald-300">Feed</strong> e acompanhar o histórico de auditoria abaixo.
+              </p>
+              <Link
+                href="/feed"
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-400"
+              >
+                <span>Ir para o Feed de Moderação</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </div>
+
+            <AdminAuditTab
+              logs={auditLogs}
+              nowMs={nowMs}
+              refreshing={refreshingAudit}
+              onRefresh={handleRefreshAudit}
+            />
           </div>
         ) : (
           <>
-            {/* 1. Chave geral Pausar / Liberar Votações */}
-            <div className="flex items-center justify-between gap-4 rounded-3xl border border-white/10 bg-zinc-900/75 p-4">
-              <div className="flex min-w-0 items-center gap-3">
-                <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border ${
-                    votingLocked
-                      ? "border-amber-500/35 bg-amber-500/15 text-amber-300"
-                      : "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
-                  }`}
-                >
-                  {votingLocked ? (
-                    <Lock className="h-5 w-5" aria-hidden="true" />
-                  ) : (
-                    <Unlock className="h-5 w-5" aria-hidden="true" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-zinc-50">
-                    {votingLocked ? "Votações pausadas" : "Votações liberadas"}
-                  </p>
-                  <p className="text-xs text-zinc-400">
-                    Bloqueia novos votos instantaneamente no servidor
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                role="switch"
-                aria-checked={votingLocked}
-                aria-label="Pausar votações"
-                disabled={togglingLock}
-                onClick={handleToggleVotingLocked}
-                className={`relative inline-flex h-8 w-14 shrink-0 cursor-pointer items-center rounded-full border p-1 transition-colors ${
-                  votingLocked
-                    ? "border-amber-400/50 bg-amber-500"
-                    : "border-white/15 bg-zinc-700"
-                }`}
-              >
-                <span
-                  className={`h-6 w-6 rounded-full bg-white shadow transition-transform ${
-                    votingLocked ? "translate-x-6" : "translate-x-0"
-                  }`}
-                />
-              </button>
+            {/* Navegação em 4 abas */}
+            <div
+              role="tablist"
+              aria-label="Seções do Painel ADM"
+              className="grid grid-cols-4 gap-1.5 rounded-2xl border border-white/10 bg-zinc-900/80 p-1.5"
+            >
+              {tabs.map(({ id, label, Icon }) => {
+                const active = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setActiveTab(id);
+                    }}
+                    className={`flex min-h-11 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-1.5 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/35"
+                        : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            {/* 2–4. Formulário de Regras, Convite e Pesos */}
-            <form onSubmit={handleSaveSettings} className="space-y-4">
-              {/* Identidade e Convite */}
-              <section className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900/75 p-4">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                  <KeyRound className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                  <span>Grupo e Código de Convite</span>
-                </h3>
+            {activeTab === "rules" && settings && (
+              <AdminSettingsTab
+                settings={settings}
+                togglingKey={togglingKey}
+                saving={savingRules}
+                resettingGlobalCooldown={resettingGlobalCooldown}
+                onInstantToggle={handleInstantToggle}
+                onSaveRules={handleSaveRules}
+                onResetGlobalCooldown={handleResetGlobalCooldown}
+                onError={(msg) => showBanner("error", msg)}
+              />
+            )}
 
-                <div className="space-y-1.5">
-                  <label htmlFor="admin-group-name" className="text-xs text-zinc-400">
-                    Nome do grupo
-                  </label>
-                  <input
-                    id="admin-group-name"
-                    type="text"
-                    maxLength={40}
-                    value={groupName}
-                    onChange={(e) => setGroupName(e.target.value)}
-                    className="min-h-12 w-full rounded-2xl border border-white/10 bg-zinc-950/80 px-3.5 text-base text-zinc-100 focus:border-emerald-400/60 focus:outline-none"
-                  />
-                </div>
+            {activeTab === "members" && (
+              <AdminMembersTab
+                members={members}
+                currentUserId={currentUserProfile.id}
+                nowMs={nowMs}
+                busyKey={memberBusyKey}
+                onRoleChange={handleRoleChange}
+                onToggleActive={handleToggleActive}
+                onAdjustScore={handleAdjustScore}
+                onSetMute={handleSetMute}
+                onResetCooldown={handleResetMemberCooldown}
+                onUpdateProfile={handleUpdateMemberProfile}
+                onResetPassword={handleResetMemberPassword}
+                onDeleteMember={handleDeleteMember}
+                onError={(msg) => showBanner("error", msg)}
+              />
+            )}
 
-                <div className="space-y-1.5">
-                  <label htmlFor="admin-invite-code" className="text-xs text-zinc-400">
-                    Código de Convite (visível apenas para ADMs)
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      id="admin-invite-code"
-                      type={showInvite ? "text" : "password"}
-                      value={inviteCode}
-                      onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                      className="min-h-12 min-w-0 flex-1 rounded-2xl border border-white/10 bg-zinc-950/80 px-3.5 text-base font-semibold tracking-wider text-zinc-100 uppercase focus:border-emerald-400/60 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowInvite((v) => !v)}
-                      aria-label={showInvite ? "Ocultar código" : "Mostrar código"}
-                      className="flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                    >
-                      {showInvite ? (
-                        <EyeOff className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <Eye className="h-4 w-4" aria-hidden="true" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCopyInvite}
-                      aria-label="Copiar código de convite"
-                      className="flex h-12 shrink-0 cursor-pointer items-center gap-1.5 rounded-2xl border border-emerald-400/30 bg-emerald-500/15 px-3.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
-                    >
-                      {copiedInvite ? (
-                        <Check className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <Copy className="h-4 w-4" aria-hidden="true" />
-                      )}
-                      <span>{copiedInvite ? "Copiado" : "Copiar"}</span>
-                    </button>
-                  </div>
-                </div>
-              </section>
+            {activeTab === "seasons" && (
+              <AdminSeasonsTab
+                activeSeason={season}
+                archivedSeasons={archivedSeasons}
+                renaming={renamingSeason}
+                resetting={resettingSeason}
+                closing={closingSeason}
+                deletingSeasonId={deletingSeasonId}
+                onRenameSeason={handleRenameSeason}
+                onResetSeasonScore={handleResetSeasonScore}
+                onCloseSeason={handleCloseSeason}
+                onDeleteArchivedSeason={handleDeleteArchivedSeason}
+                onError={(msg) => showBanner("error", msg)}
+              />
+            )}
 
-              {/* Cooldown e Cota Diária */}
-              <section className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900/75 p-4">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                  <Clock className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                  <span>Travas Anti-Manipulação</span>
-                </h3>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="admin-cooldown" className="text-xs text-zinc-400">
-                    Cooldown por amigo (segundos)
-                  </label>
-                  <input
-                    id="admin-cooldown"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={86400}
-                    value={cooldownInput}
-                    onChange={(e) => setCooldownInput(e.target.value)}
-                    className="tabular-nums min-h-12 w-full rounded-2xl border border-white/10 bg-zinc-950/80 px-3.5 text-base text-zinc-100 focus:border-emerald-400/60 focus:outline-none"
-                  />
-                  <div className="flex gap-2 pt-1">
-                    {[60, 180, 300].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setCooldownInput(String(preset))}
-                        className="min-h-9 cursor-pointer rounded-xl border border-white/10 bg-white/5 px-3 tabular-nums text-xs font-medium text-zinc-300 hover:bg-white/10"
-                      >
-                        {preset}s
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="admin-extreme-limit" className="text-xs text-zinc-400">
-                    Cota diária de notas extremas (0 = ilimitado · fuso de Brasília)
-                  </label>
-                  <input
-                    id="admin-extreme-limit"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={1000}
-                    value={extremeLimitInput}
-                    onChange={(e) => setExtremeLimitInput(e.target.value)}
-                    className="tabular-nums min-h-12 w-full rounded-2xl border border-white/10 bg-zinc-950/80 px-3.5 text-base text-zinc-100 focus:border-emerald-400/60 focus:outline-none"
-                  />
-                </div>
-              </section>
-
-              {/* Editor dos Níveis de Pontuação (2 a 10) */}
-              <section className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900/75 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                    <Sliders className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                    <span>Níveis de Pontuação ({weights.length})</span>
-                  </h3>
-                  <span className="text-[11px] text-zinc-400">
-                    Vale p/ votos futuros
-                  </span>
-                </div>
-
-                <div className="space-y-2.5">
-                  {weights.map((w, idx) => (
-                    <div
-                      key={w.key}
-                      className="flex items-center gap-2 rounded-2xl border border-white/8 bg-zinc-950/75 p-2.5"
-                    >
-                      <input
-                        type="color"
-                        aria-label={`Cor de ${w.label}`}
-                        value={w.color}
-                        onChange={(e) => updateWeightField(idx, "color", e.target.value)}
-                        className="h-11 w-11 shrink-0 cursor-pointer rounded-xl border border-white/10 bg-transparent p-1"
-                      />
-                      <input
-                        type="text"
-                        aria-label={`Rótulo nível ${idx + 1}`}
-                        maxLength={24}
-                        value={w.label}
-                        onChange={(e) => updateWeightField(idx, "label", e.target.value)}
-                        className="min-h-11 min-w-0 flex-1 rounded-xl border border-white/10 bg-zinc-900 px-3 text-base text-zinc-100 focus:border-emerald-400/60 focus:outline-none"
-                      />
-                      <input
-                        type="text"
-                        inputMode="text"
-                        aria-label={`Pontos de ${w.label}`}
-                        value={w.valueInput}
-                        onChange={(e) =>
-                          updateWeightField(idx, "valueInput", e.target.value)
-                        }
-                        className="tabular-nums min-h-11 w-14 shrink-0 rounded-xl border border-white/10 bg-zinc-900 px-2 text-center text-base font-bold text-zinc-100 focus:border-emerald-400/60 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={weights.length <= 2}
-                        onClick={() => handleRemoveWeight(idx)}
-                        aria-label={`Remover ${w.label}`}
-                        className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-400 hover:bg-red-500/15 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-35"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                {weights.length < 10 && (
-                  <button
-                    type="button"
-                    onClick={handleAddWeight}
-                    className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-4 text-xs font-semibold text-zinc-200 hover:bg-white/10"
-                  >
-                    <Plus className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                    <span>Adicionar classe de avaliação</span>
-                  </button>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={savingSettings}
-                  className="flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 text-sm font-bold text-zinc-950 transition-transform active:scale-[0.98] disabled:opacity-60"
-                >
-                  {savingSettings ? (
-                    <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Save className="h-5 w-5" aria-hidden="true" />
-                  )}
-                  <span>Salvar configurações</span>
-                </button>
-              </section>
-            </form>
-
-            {/* 5. Gestão de Membros */}
-            <section className="space-y-3 rounded-3xl border border-white/10 bg-zinc-900/75 p-4">
-              <div className="flex items-center justify-between">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                  <Users className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                  <span>Membros do Grupo</span>
-                </h3>
-                <span className="tabular-nums text-xs text-zinc-400">
-                  {members.length} total
-                </span>
-              </div>
-
-              <ul className="space-y-2.5">
-                {members.map((member) => {
-                  const busy = updatingMemberId === member.id;
-                  return (
-                    <li
-                      key={member.id}
-                      className={`flex flex-col gap-2.5 rounded-2xl border p-3 ${
-                        member.is_active
-                          ? "border-white/10 bg-zinc-950/75"
-                          : "border-red-500/20 bg-red-950/15 opacity-75"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <UserAvatar
-                            src={member.avatar_url}
-                            name={member.name}
-                            sizeClassName="h-10 w-10"
-                            textClassName="text-[11px] font-bold text-zinc-200"
-                          />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-zinc-100">
-                              {member.name}
-                            </p>
-                            <p className="text-[11px] text-zinc-400">
-                              {member.is_active ? "Ativo no ranking" : "Acesso suspenso"}
-                            </p>
-                          </div>
-                        </div>
-
-                        {busy && (
-                          <Loader2
-                            className="h-4 w-4 shrink-0 animate-spin text-emerald-400"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <select
-                          aria-label={`Papel de ${member.name}`}
-                          value={member.role}
-                          disabled={busy}
-                          onChange={(e) =>
-                            handleRoleChange(member, e.target.value as UserRole)
-                          }
-                          className="min-h-11 rounded-xl border border-white/10 bg-zinc-900 px-3 text-base font-medium text-zinc-100 focus:border-emerald-400/60 focus:outline-none"
-                        >
-                          <option value="adm">ADM</option>
-                          <option value="co_adm">Co-ADM</option>
-                          <option value="member">Membro</option>
-                        </select>
-
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleToggleActive(member)}
-                          className={`min-h-11 cursor-pointer rounded-xl border px-3 text-xs font-semibold transition-colors ${
-                            member.is_active
-                              ? "border-red-500/25 bg-red-500/10 text-red-300 hover:bg-red-500/20"
-                              : "border-emerald-500/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                          }`}
-                        >
-                          {member.is_active ? "Suspender" : "Reativar"}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-
-            {/* 6. Encerramento de Temporada */}
-            <section className="space-y-3 rounded-3xl border border-amber-500/25 bg-zinc-900/75 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                  <Trophy className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                  <span>{season.name}</span>
-                </h3>
-                <span className="tabular-nums text-[11px] text-zinc-400">
-                  Desde{" "}
-                  {new Date(season.started_at).toLocaleDateString("pt-BR", {
-                    timeZone: "America/Sao_Paulo",
-                  })}
-                </span>
-              </div>
-
-              <p className="text-xs leading-relaxed text-zinc-400">
-                Ao encerrar, o pódio (<strong className="text-zinc-200">#1, #2, #3</strong>)
-                e o <strong className="text-zinc-200">Lanterna</strong> são salvos no{" "}
-                <strong className="text-zinc-200">Hall da Fama</strong> e o placar zera
-                para a próxima temporada.
-              </p>
-
-              {lastArchivedSeasonName && (
-                <Link
-                  href="/hall"
-                  className="flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300"
-                >
-                  <Award className="h-4 w-4" aria-hidden="true" />
-                  <span>Ver {lastArchivedSeasonName} no Hall da Fama</span>
-                </Link>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setNextSeasonName(`Temporada ${season.id + 1}`);
-                  setCloseModalOpen(true);
-                }}
-                className="flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/15 px-4 text-sm font-bold text-amber-200 transition-colors hover:bg-amber-500/25 active:scale-[0.98]"
-              >
-                <Flag className="h-4 w-4" aria-hidden="true" />
-                <span>Encerrar temporada atual</span>
-              </button>
-            </section>
+            {activeTab === "audit" && (
+              <AdminAuditTab
+                logs={auditLogs}
+                nowMs={nowMs}
+                refreshing={refreshingAudit}
+                onRefresh={handleRefreshAudit}
+              />
+            )}
           </>
         )}
       </div>
-
-      {/* Bottom Sheet de confirmação para encerrar temporada */}
-      <AnimatePresence>
-        {closeModalOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-end justify-center"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="close-season-title"
-          >
-            <motion.button
-              type="button"
-              aria-label="Cancelar encerramento de temporada"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setCloseModalOpen(false)}
-              className="absolute inset-0 bg-black/70 backdrop-blur-xs"
-            />
-
-            <motion.form
-              onSubmit={handleCloseSeason}
-              initial={{ y: "100%" }}
-              animate={{ y: 0 }}
-              exit={{ y: "100%" }}
-              transition={{ type: "spring", stiffness: 380, damping: 34 }}
-              className="relative z-10 w-full max-w-lg space-y-4 rounded-t-3xl border-t border-x border-white/12 bg-zinc-900/95 px-5 pt-3 pb-6 pb-safe backdrop-blur-2xl"
-            >
-              <div className="mx-auto h-1 w-10 rounded-full bg-white/20" />
-
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3
-                    id="close-season-title"
-                    className="text-base font-bold text-zinc-50"
-                  >
-                    Encerrar {season.name}?
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-                    Essa ação salva o ranking final de forma imutável no Hall da Fama e
-                    inicia uma nova temporada zerada.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCloseModalOpen(false)}
-                  aria-label="Fechar"
-                  className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-zinc-300"
-                >
-                  <X className="h-5 w-5" aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="next-season-name" className="text-xs text-zinc-300">
-                  Nome da próxima temporada
-                </label>
-                <input
-                  id="next-season-name"
-                  type="text"
-                  maxLength={60}
-                  required
-                  value={nextSeasonName}
-                  onChange={(e) => setNextSeasonName(e.target.value)}
-                  className="min-h-12 w-full rounded-2xl border border-white/10 bg-zinc-950/80 px-3.5 text-base text-zinc-100 focus:border-emerald-400/60 focus:outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  disabled={closingSeason}
-                  onClick={() => setCloseModalOpen(false)}
-                  className="min-h-12 cursor-pointer rounded-2xl border border-white/10 bg-white/5 text-sm font-semibold text-zinc-200 hover:bg-white/10"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={closingSeason}
-                  className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-amber-400 px-3 text-sm font-bold text-zinc-950 transition-transform active:scale-[0.98] disabled:opacity-60"
-                >
-                  {closingSeason ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Flag className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  <span>Confirmar</span>
-                </button>
-              </div>
-            </motion.form>
-          </div>
-        )}
-      </AnimatePresence>
     </AppShell>
   );
 }

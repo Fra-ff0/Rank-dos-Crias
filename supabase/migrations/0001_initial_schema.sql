@@ -15,6 +15,8 @@ CREATE TABLE public.profiles (
   avatar_url TEXT,
   role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('adm', 'co_adm', 'member')),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  voting_muted_until TIMESTAMPTZ,
+  cooldown_reset_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -49,6 +51,12 @@ CREATE TABLE public.app_settings (
   cooldown_seconds INT NOT NULL DEFAULT 180 CHECK (cooldown_seconds >= 0 AND cooldown_seconds <= 86400),
   daily_extreme_limit INT NOT NULL DEFAULT 0 CHECK (daily_extreme_limit >= 0 AND daily_extreme_limit <= 1000),
   voting_locked BOOLEAN NOT NULL DEFAULT FALSE,
+  double_points_active BOOLEAN NOT NULL DEFAULT FALSE,
+  signups_locked BOOLEAN NOT NULL DEFAULT FALSE,
+  allow_negative_scores BOOLEAN NOT NULL DEFAULT FALSE,
+  require_note_on_extreme BOOLEAN NOT NULL DEFAULT FALSE,
+  announcement_text TEXT CHECK (announcement_text IS NULL OR char_length(trim(announcement_text)) <= 140),
+  global_cooldown_reset_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -60,6 +68,12 @@ CREATE TABLE public.public_app_settings (
   cooldown_seconds INT NOT NULL,
   daily_extreme_limit INT NOT NULL,
   voting_locked BOOLEAN NOT NULL,
+  double_points_active BOOLEAN NOT NULL DEFAULT FALSE,
+  signups_locked BOOLEAN NOT NULL DEFAULT FALSE,
+  allow_negative_scores BOOLEAN NOT NULL DEFAULT FALSE,
+  require_note_on_extreme BOOLEAN NOT NULL DEFAULT FALSE,
+  announcement_text TEXT,
+  global_cooldown_reset_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL
 );
 
@@ -74,11 +88,23 @@ CREATE TABLE public.votes (
   value INT NOT NULL,
   extreme_type TEXT CHECK (extreme_type IN ('max', 'min')),
   note TEXT CHECK (note IS NULL OR char_length(trim(note)) <= 80),
+  is_adm_adjustment BOOLEAN NOT NULL DEFAULT FALSE,
   is_revoked BOOLEAN NOT NULL DEFAULT FALSE,
   revoked_by UUID REFERENCES public.profiles(id),
-  revoked_reason TEXT CHECK (revoked_reason IN ('self_undo', 'adm_moderation')),
+  revoked_reason TEXT CHECK (revoked_reason IS NULL OR revoked_reason IN ('self_undo', 'adm_moderation', 'adm_season_reset')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CHECK (voter_id <> target_id)
+  CONSTRAINT votes_no_self_vote_check CHECK (is_adm_adjustment = TRUE OR voter_id <> target_id)
+);
+
+-- 1.6 Log de auditoria das ações administrativas
+CREATE TABLE public.admin_audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  actor_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  actor_name TEXT NOT NULL,
+  action TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- ----------------------------------------------------------------------------
@@ -102,6 +128,10 @@ CREATE INDEX idx_votes_daily_extremes
 -- Feed público ordenado por mais recentes na temporada
 CREATE INDEX idx_votes_feed
   ON public.votes (season_id, created_at DESC);
+
+-- Auditoria ADM ordenada por mais recentes
+CREATE INDEX idx_admin_audit_logs_created_at
+  ON public.admin_audit_logs (created_at DESC);
 
 -- ----------------------------------------------------------------------------
 -- 3. FUNÇÕES AUXILIARES E TRIGGERS
@@ -181,10 +211,16 @@ AS $$
 BEGIN
   INSERT INTO public.public_app_settings (
     id, group_name, weights_json, cooldown_seconds,
-    daily_extreme_limit, voting_locked, updated_at
+    daily_extreme_limit, voting_locked,
+    double_points_active, signups_locked, allow_negative_scores,
+    require_note_on_extreme, announcement_text, global_cooldown_reset_at,
+    updated_at
   ) VALUES (
     NEW.id, NEW.group_name, NEW.weights_json, NEW.cooldown_seconds,
-    NEW.daily_extreme_limit, NEW.voting_locked, NEW.updated_at
+    NEW.daily_extreme_limit, NEW.voting_locked,
+    NEW.double_points_active, NEW.signups_locked, NEW.allow_negative_scores,
+    NEW.require_note_on_extreme, NEW.announcement_text, NEW.global_cooldown_reset_at,
+    NEW.updated_at
   )
   ON CONFLICT (id) DO UPDATE SET
     group_name = EXCLUDED.group_name,
@@ -192,6 +228,12 @@ BEGIN
     cooldown_seconds = EXCLUDED.cooldown_seconds,
     daily_extreme_limit = EXCLUDED.daily_extreme_limit,
     voting_locked = EXCLUDED.voting_locked,
+    double_points_active = EXCLUDED.double_points_active,
+    signups_locked = EXCLUDED.signups_locked,
+    allow_negative_scores = EXCLUDED.allow_negative_scores,
+    require_note_on_extreme = EXCLUDED.require_note_on_extreme,
+    announcement_text = EXCLUDED.announcement_text,
+    global_cooldown_reset_at = EXCLUDED.global_cooldown_reset_at,
     updated_at = EXCLUDED.updated_at;
   RETURN NEW;
 END;
@@ -201,7 +243,101 @@ CREATE TRIGGER trg_sync_public_app_settings
   AFTER INSERT OR UPDATE ON public.app_settings
   FOR EACH ROW EXECUTE FUNCTION public.sync_public_app_settings();
 
--- Impede membros comuns/co-ADMs de alterarem role ou is_active em profiles
+-- Helper interno de auditoria ADM
+CREATE OR REPLACE FUNCTION public.log_admin_action(
+  p_actor_id UUID,
+  p_action TEXT,
+  p_summary TEXT,
+  p_metadata JSONB DEFAULT '{}'::jsonb
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor_name TEXT := 'ADM';
+BEGIN
+  IF p_actor_id IS NOT NULL THEN
+    SELECT COALESCE(name, 'ADM') INTO v_actor_name
+    FROM public.profiles
+    WHERE id = p_actor_id;
+  END IF;
+
+  INSERT INTO public.admin_audit_logs (actor_id, actor_name, action, summary, metadata)
+  VALUES (
+    p_actor_id,
+    COALESCE(v_actor_name, 'ADM'),
+    p_action,
+    p_summary,
+    COALESCE(p_metadata, '{}'::jsonb)
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.log_admin_action(UUID, TEXT, TEXT, JSONB) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.audit_app_settings_changes()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_parts TEXT[] := ARRAY[]::TEXT[];
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.voting_locked IS DISTINCT FROM OLD.voting_locked THEN
+    v_parts := array_append(v_parts, CASE WHEN NEW.voting_locked THEN 'Votação pausada' ELSE 'Votação retomada' END);
+  END IF;
+  IF NEW.double_points_active IS DISTINCT FROM OLD.double_points_active THEN
+    v_parts := array_append(v_parts, CASE WHEN NEW.double_points_active THEN 'Modo 2× ativado' ELSE 'Modo 2× desativado' END);
+  END IF;
+  IF NEW.signups_locked IS DISTINCT FROM OLD.signups_locked THEN
+    v_parts := array_append(v_parts, CASE WHEN NEW.signups_locked THEN 'Novos cadastros travados' ELSE 'Novos cadastros liberados' END);
+  END IF;
+  IF NEW.allow_negative_scores IS DISTINCT FROM OLD.allow_negative_scores THEN
+    v_parts := array_append(v_parts, CASE WHEN NEW.allow_negative_scores THEN 'Placar negativo liberado' ELSE 'Piso 0 ativado no placar' END);
+  END IF;
+  IF NEW.require_note_on_extreme IS DISTINCT FROM OLD.require_note_on_extreme THEN
+    v_parts := array_append(v_parts, CASE WHEN NEW.require_note_on_extreme THEN 'Motivo obrigatório em extremos' ELSE 'Motivo opcional em extremos' END);
+  END IF;
+  IF NEW.announcement_text IS DISTINCT FROM OLD.announcement_text THEN
+    v_parts := array_append(v_parts, CASE WHEN NULLIF(trim(coalesce(NEW.announcement_text, '')), '') IS NULL THEN 'Mural do ADM removido' ELSE 'Mural do ADM atualizado' END);
+  END IF;
+  IF NEW.group_name IS DISTINCT FROM OLD.group_name THEN
+    v_parts := array_append(v_parts, format('Nome do grupo alterado para "%s"', NEW.group_name));
+  END IF;
+  IF NEW.invite_code IS DISTINCT FROM OLD.invite_code THEN
+    v_parts := array_append(v_parts, 'Código de convite atualizado');
+  END IF;
+  IF NEW.cooldown_seconds IS DISTINCT FROM OLD.cooldown_seconds THEN
+    v_parts := array_append(v_parts, format('Cooldown alterado para %ss', NEW.cooldown_seconds));
+  END IF;
+  IF NEW.daily_extreme_limit IS DISTINCT FROM OLD.daily_extreme_limit THEN
+    v_parts := array_append(v_parts, format('Cota diária de extremos: %s', NEW.daily_extreme_limit));
+  END IF;
+  IF NEW.weights_json IS DISTINCT FROM OLD.weights_json THEN
+    v_parts := array_append(v_parts, 'Classes de voto atualizadas');
+  END IF;
+
+  IF array_length(v_parts, 1) IS NOT NULL THEN
+    PERFORM public.log_admin_action(v_uid, 'settings_updated', array_to_string(v_parts, ' · '), jsonb_build_object('fields', v_parts));
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_audit_app_settings_changes
+  AFTER UPDATE ON public.app_settings
+  FOR EACH ROW EXECUTE FUNCTION public.audit_app_settings_changes();
+
+-- Impede membros comuns/co-ADMs de alterarem role, is_active ou punições em profiles
 CREATE OR REPLACE FUNCTION public.guard_profile_privileged_fields()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -212,20 +348,23 @@ DECLARE
   v_caller_role TEXT;
   v_other_adms INT;
 BEGIN
-  -- Permite manutenção direta via SQL Editor / service_role (auth.uid() IS NULL)
   IF auth.uid() IS NULL THEN
     RETURN NEW;
   END IF;
 
   v_caller_role := public.current_user_role();
 
-  IF (NEW.role IS DISTINCT FROM OLD.role OR NEW.is_active IS DISTINCT FROM OLD.is_active) THEN
+  IF (
+    NEW.role IS DISTINCT FROM OLD.role
+    OR NEW.is_active IS DISTINCT FROM OLD.is_active
+    OR NEW.voting_muted_until IS DISTINCT FROM OLD.voting_muted_until
+    OR NEW.cooldown_reset_at IS DISTINCT FROM OLD.cooldown_reset_at
+  ) THEN
     IF v_caller_role IS DISTINCT FROM 'adm' THEN
       RAISE EXCEPTION 'FORBIDDEN_PROFILE_FIELD'
-        USING DETAIL = 'Apenas ADMs podem alterar role ou is_active.';
+        USING DETAIL = 'Apenas ADMs podem alterar papéis, status ou punições.';
     END IF;
 
-    -- Impede o grupo de ficar sem nenhum ADM ativo
     IF OLD.role = 'adm' AND (NEW.role <> 'adm' OR NEW.is_active = FALSE) THEN
       SELECT COUNT(*) INTO v_other_adms
       FROM public.profiles
@@ -246,6 +385,45 @@ CREATE TRIGGER trg_guard_profile_privileged_fields
   BEFORE UPDATE ON public.profiles
   FOR EACH ROW EXECUTE FUNCTION public.guard_profile_privileged_fields();
 
+CREATE OR REPLACE FUNCTION public.audit_profile_adm_changes()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.role IS DISTINCT FROM OLD.role THEN
+    PERFORM public.log_admin_action(
+      v_uid,
+      'member_role_changed',
+      format('Cargo de %s alterado de %s para %s', NEW.name, OLD.role, NEW.role),
+      jsonb_build_object('target_id', NEW.id, 'old_role', OLD.role, 'new_role', NEW.role)
+    );
+  END IF;
+
+  IF NEW.is_active IS DISTINCT FROM OLD.is_active THEN
+    PERFORM public.log_admin_action(
+      v_uid,
+      CASE WHEN NEW.is_active THEN 'member_reactivated' ELSE 'member_suspended' END,
+      format('%s %s', NEW.name, CASE WHEN NEW.is_active THEN 'teve acesso reativado' ELSE 'foi suspenso' END),
+      jsonb_build_object('target_id', NEW.id, 'is_active', NEW.is_active)
+    );
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_audit_profile_adm_changes
+  AFTER UPDATE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.audit_profile_adm_changes();
+
 -- ----------------------------------------------------------------------------
 -- 4. FUNÇÕES RPC OBRIGATÓRIAS (SECURITY DEFINER)
 -- ----------------------------------------------------------------------------
@@ -263,7 +441,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid UUID := auth.uid();
-  v_expected_code TEXT;
+  v_settings public.app_settings;
   v_existing public.profiles;
   v_role TEXT;
   v_profile public.profiles;
@@ -282,8 +460,16 @@ BEGIN
 
   PERFORM pg_advisory_xact_lock(hashtext('onboarding_first_adm'));
 
-  SELECT invite_code INTO v_expected_code FROM public.app_settings WHERE id = 1;
-  IF v_expected_code IS NULL OR upper(trim(coalesce(p_invite_code, ''))) <> upper(trim(v_expected_code)) THEN
+  SELECT * INTO v_settings FROM public.app_settings WHERE id = 1;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'SETTINGS_NOT_FOUND';
+  END IF;
+
+  IF v_settings.signups_locked THEN
+    RAISE EXCEPTION 'SIGNUPS_LOCKED';
+  END IF;
+
+  IF upper(trim(coalesce(p_invite_code, ''))) <> upper(trim(v_settings.invite_code)) THEN
     RAISE EXCEPTION 'INVALID_INVITE_CODE';
   END IF;
 
@@ -338,10 +524,16 @@ SET search_path = public
 AS $$
 DECLARE
   v_season_id INT;
+  v_allow_negative BOOLEAN := FALSE;
 BEGIN
   IF auth.uid() IS NOT NULL AND NOT public.is_active_member() THEN
     RAISE EXCEPTION 'UNAUTHORIZED_MEMBER';
   END IF;
+
+  SELECT COALESCE(allow_negative_scores, FALSE)
+  INTO v_allow_negative
+  FROM public.app_settings
+  WHERE id = 1;
 
   IF p_season_id IS NULL THEN
     SELECT id INTO v_season_id FROM public.seasons WHERE is_active = TRUE LIMIT 1;
@@ -356,13 +548,16 @@ BEGIN
       p.name,
       p.avatar_url,
       p.role,
-      COALESCE(
-        public.sum_clamped_zero(v.value ORDER BY v.created_at ASC, v.id ASC),
-        0
-      )::BIGINT AS total_score,
+      CASE
+        WHEN v_allow_negative THEN COALESCE(SUM(v.value), 0)::BIGINT
+        ELSE COALESCE(
+          public.sum_clamped_zero(v.value ORDER BY v.created_at ASC, v.id ASC),
+          0
+        )::BIGINT
+      END AS total_score,
       COUNT(v.id) FILTER (WHERE v.extreme_type = 'max')::BIGINT AS max_votes_received,
       COUNT(v.id) FILTER (WHERE v.extreme_type = 'min')::BIGINT AS min_votes_received,
-      COUNT(v.id)::BIGINT AS total_votes_received
+      COUNT(v.id) FILTER (WHERE v.is_adm_adjustment = FALSE)::BIGINT AS total_votes_received
     FROM public.profiles p
     LEFT JOIN public.votes v
       ON v.target_id = p.id
@@ -394,6 +589,7 @@ $$;
 
 -- 4.3 Registrar voto com TODAS as travas de integridade no banco
 DROP FUNCTION IF EXISTS public.cast_vote(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.cast_vote(UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.cast_vote(
   p_target_id UUID,
   p_weight_key TEXT,
@@ -406,6 +602,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_voter_id UUID := auth.uid();
+  v_caller public.profiles;
   v_settings public.app_settings;
   v_season_id INT;
   v_weight JSONB;
@@ -415,6 +612,7 @@ DECLARE
   v_min_val INT;
   v_extreme_type TEXT := NULL;
   v_last_vote_at TIMESTAMPTZ;
+  v_reset_cutoff TIMESTAMPTZ;
   v_elapsed NUMERIC;
   v_remaining INT;
   v_today_extremes INT;
@@ -422,8 +620,22 @@ DECLARE
   v_vote public.votes;
   v_now TIMESTAMPTZ := NOW();
 BEGIN
-  IF v_voter_id IS NULL OR NOT public.is_active_member() THEN
+  IF v_voter_id IS NULL THEN
     RAISE EXCEPTION 'UNAUTHORIZED_MEMBER';
+  END IF;
+
+  SELECT * INTO v_caller FROM public.profiles WHERE id = v_voter_id;
+  IF NOT FOUND OR NOT v_caller.is_active THEN
+    RAISE EXCEPTION 'UNAUTHORIZED_MEMBER';
+  END IF;
+
+  IF v_caller.voting_muted_until IS NOT NULL AND v_caller.voting_muted_until > v_now THEN
+    v_remaining := CEIL(EXTRACT(EPOCH FROM (v_caller.voting_muted_until - v_now)))::INT;
+    RAISE EXCEPTION 'VOTER_MUTED'
+      USING DETAIL = jsonb_build_object(
+        'code', 'VOTER_MUTED',
+        'remaining_seconds', v_remaining
+      )::text;
   END IF;
 
   -- Trava 1: Auto-voto
@@ -479,13 +691,31 @@ BEGIN
     v_extreme_type := 'min';
   END IF;
 
-  -- Trava 3: Cooldown por alvo (ignora votos revogados)
+  v_note := NULLIF(left(trim(coalesce(p_note, '')), 80), '');
+
+  IF v_settings.require_note_on_extreme AND v_extreme_type IS NOT NULL AND v_note IS NULL THEN
+    RAISE EXCEPTION 'NOTE_REQUIRED_FOR_EXTREME';
+  END IF;
+
+  IF v_settings.double_points_active THEN
+    v_value := v_value * 2;
+    v_label := v_label || ' (2×)';
+  END IF;
+
+  -- Trava 3: Cooldown por alvo (respeitando reset global/individual)
   IF v_settings.cooldown_seconds > 0 THEN
+    v_reset_cutoff := GREATEST(
+      COALESCE(v_settings.global_cooldown_reset_at, '-infinity'::timestamptz),
+      COALESCE(v_caller.cooldown_reset_at, '-infinity'::timestamptz)
+    );
+
     SELECT v.created_at INTO v_last_vote_at
     FROM public.votes v
     WHERE v.voter_id = v_voter_id
       AND v.target_id = p_target_id
       AND v.is_revoked = FALSE
+      AND v.is_adm_adjustment = FALSE
+      AND v.created_at > v_reset_cutoff
     ORDER BY v.created_at DESC
     LIMIT 1;
 
@@ -512,6 +742,7 @@ BEGIN
     FROM public.votes v
     WHERE v.voter_id = v_voter_id
       AND v.is_revoked = FALSE
+      AND v.is_adm_adjustment = FALSE
       AND v.extreme_type IS NOT NULL
       AND (v.created_at AT TIME ZONE 'America/Sao_Paulo')::date = (v_now AT TIME ZONE 'America/Sao_Paulo')::date;
 
@@ -525,12 +756,10 @@ BEGIN
     END IF;
   END IF;
 
-  v_note := NULLIF(left(trim(coalesce(p_note, '')), 80), '');
-
   INSERT INTO public.votes (
-    season_id, voter_id, target_id, weight_key, label, value, extreme_type, note, created_at
+    season_id, voter_id, target_id, weight_key, label, value, extreme_type, note, is_adm_adjustment, created_at
   ) VALUES (
-    v_season_id, v_voter_id, p_target_id, p_weight_key, v_label, v_value, v_extreme_type, v_note, v_now
+    v_season_id, v_voter_id, p_target_id, p_weight_key, v_label, v_value, v_extreme_type, v_note, FALSE, v_now
   )
   RETURNING * INTO v_vote;
 
@@ -568,7 +797,7 @@ BEGIN
     RAISE EXCEPTION 'VOTE_NOT_FOUND';
   END IF;
 
-  IF v_vote.voter_id <> v_uid THEN
+  IF v_vote.is_adm_adjustment OR v_vote.voter_id <> v_uid THEN
     RAISE EXCEPTION 'FORBIDDEN_NOT_OWNER';
   END IF;
 
@@ -608,6 +837,7 @@ DECLARE
   v_role TEXT := public.current_user_role();
   v_vote public.votes;
   v_season_active BOOLEAN;
+  v_target_name TEXT;
 BEGIN
   IF v_uid IS NULL OR v_role NOT IN ('adm', 'co_adm') THEN
     RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY';
@@ -637,6 +867,17 @@ BEGIN
       revoked_reason = 'adm_moderation'
   WHERE id = p_vote_id
   RETURNING * INTO v_vote;
+
+  SELECT COALESCE(name, 'Participante') INTO v_target_name
+  FROM public.profiles
+  WHERE id = v_vote.target_id;
+
+  PERFORM public.log_admin_action(
+    v_uid,
+    'vote_revoked',
+    format('Anulou voto (%s, %s pts) para %s', v_vote.label, v_vote.value, COALESCE(v_target_name, 'Participante')),
+    jsonb_build_object('vote_id', v_vote.id, 'target_id', v_vote.target_id, 'value', v_vote.value)
+  );
 
   RETURN v_vote;
 END;
@@ -678,7 +919,7 @@ BEGIN
 
   SELECT COUNT(*) INTO v_total_votes
   FROM public.votes
-  WHERE season_id = v_current.id AND is_revoked = FALSE;
+  WHERE season_id = v_current.id AND is_revoked = FALSE AND is_adm_adjustment = FALSE;
 
   v_snapshot := jsonb_build_object(
     'season_id', v_current.id,
@@ -713,6 +954,13 @@ BEGIN
   INSERT INTO public.seasons (name, is_active)
   VALUES (v_next_name, TRUE)
   RETURNING * INTO v_next;
+
+  PERFORM public.log_admin_action(
+    v_uid,
+    'season_closed',
+    format('Encerrou "%s" no Hall da Fama e abriu "%s"', v_current.name, v_next.name),
+    jsonb_build_object('closed_season_id', v_current.id, 'next_season_id', v_next.id)
+  );
 
   RETURN jsonb_build_object(
     'closed_season', to_jsonb(v_current),
@@ -760,6 +1008,7 @@ BEGIN
     WHERE v.season_id = v_season_id
       AND v.target_id = v_uid
       AND v.is_revoked = FALSE
+      AND v.is_adm_adjustment = FALSE
       AND p.is_active = TRUE
     GROUP BY p.id, p.name, p.avatar_url
     HAVING COUNT(*) FILTER (WHERE v.extreme_type = 'max') > 0 OR SUM(v.value) > 0
@@ -783,6 +1032,7 @@ BEGIN
     WHERE v.season_id = v_season_id
       AND v.target_id = v_uid
       AND v.is_revoked = FALSE
+      AND v.is_adm_adjustment = FALSE
       AND p.is_active = TRUE
     GROUP BY p.id, p.name, p.avatar_url
     HAVING COUNT(*) FILTER (WHERE v.extreme_type = 'min') > 0 OR SUM(v.value) < 0
@@ -805,6 +1055,7 @@ BEGIN
     WHERE v.season_id = v_season_id
       AND v.target_id = v_uid
       AND v.is_revoked = FALSE
+      AND v.is_adm_adjustment = FALSE
     GROUP BY v.weight_key, v.value
   ) dist;
 
@@ -812,6 +1063,7 @@ BEGIN
   FROM public.votes v
   WHERE v.voter_id = v_uid
     AND v.is_revoked = FALSE
+    AND v.is_adm_adjustment = FALSE
     AND v.extreme_type IS NOT NULL
     AND (v.created_at AT TIME ZONE 'America/Sao_Paulo')::date = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date;
 
@@ -824,6 +1076,181 @@ BEGIN
 END;
 $$;
 
+-- 4.8 Novas RPCs Super-ADM
+CREATE OR REPLACE FUNCTION public.adm_adjust_score(p_target_id UUID, p_points INT, p_reason TEXT)
+RETURNS public.votes LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT := public.current_user_role();
+  v_season_id INT;
+  v_target public.profiles;
+  v_reason TEXT := trim(coalesce(p_reason, ''));
+  v_vote public.votes;
+BEGIN
+  IF v_uid IS NULL OR v_role <> 'adm' THEN RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY'; END IF;
+  IF p_points IS NULL OR p_points = 0 OR p_points < -100 OR p_points > 100 THEN RAISE EXCEPTION 'INVALID_ADJUSTMENT'; END IF;
+  IF char_length(v_reason) < 2 OR char_length(v_reason) > 80 THEN RAISE EXCEPTION 'INVALID_ADJUSTMENT'; END IF;
+  SELECT * INTO v_target FROM public.profiles WHERE id = p_target_id AND is_active = TRUE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'INVALID_TARGET'; END IF;
+  SELECT id INTO v_season_id FROM public.seasons WHERE is_active = TRUE LIMIT 1;
+  IF v_season_id IS NULL THEN RAISE EXCEPTION 'NO_ACTIVE_SEASON'; END IF;
+  INSERT INTO public.votes (season_id, voter_id, target_id, weight_key, label, value, extreme_type, note, is_adm_adjustment)
+  VALUES (v_season_id, v_uid, p_target_id, 'adm_adjustment', 'Ajuste ADM', p_points, NULL, v_reason, TRUE)
+  RETURNING * INTO v_vote;
+  PERFORM public.log_admin_action(v_uid, 'score_adjusted', format('Ajuste ADM (%s%s pts) para %s: %s', CASE WHEN p_points > 0 THEN '+' ELSE '' END, p_points, v_target.name, v_reason), jsonb_build_object('target_id', p_target_id, 'points', p_points, 'reason', v_reason));
+  RETURN v_vote;
+END; $$;
+
+CREATE OR REPLACE FUNCTION public.adm_rename_active_season(p_new_name TEXT)
+RETURNS public.seasons LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT := public.current_user_role();
+  v_clean TEXT := trim(coalesce(p_new_name, ''));
+  v_old_name TEXT;
+  v_season public.seasons;
+BEGIN
+  IF v_uid IS NULL OR v_role <> 'adm' THEN RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY'; END IF;
+  IF char_length(v_clean) < 1 OR char_length(v_clean) > 60 THEN RAISE EXCEPTION 'INVALID_ADJUSTMENT'; END IF;
+  SELECT name INTO v_old_name FROM public.seasons WHERE is_active = TRUE LIMIT 1;
+  IF NOT FOUND THEN RAISE EXCEPTION 'NO_ACTIVE_SEASON'; END IF;
+  UPDATE public.seasons SET name = v_clean WHERE is_active = TRUE RETURNING * INTO v_season;
+  PERFORM public.log_admin_action(v_uid, 'season_renamed', format('Temporada renomeada de "%s" para "%s"', v_old_name, v_season.name), jsonb_build_object('season_id', v_season.id));
+  RETURN v_season;
+END; $$;
+
+CREATE OR REPLACE FUNCTION public.adm_reset_active_season()
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT := public.current_user_role();
+  v_season public.seasons;
+  v_revoked_count INT := 0;
+BEGIN
+  IF v_uid IS NULL OR v_role <> 'adm' THEN RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY'; END IF;
+  SELECT * INTO v_season FROM public.seasons WHERE is_active = TRUE FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'NO_ACTIVE_SEASON'; END IF;
+  UPDATE public.votes SET is_revoked = TRUE, revoked_by = v_uid, revoked_reason = 'adm_season_reset' WHERE season_id = v_season.id AND is_revoked = FALSE;
+  GET DIAGNOSTICS v_revoked_count = ROW_COUNT;
+  PERFORM public.log_admin_action(v_uid, 'season_reset', format('Zerou o placar de "%s" (%s registros anulados)', v_season.name, v_revoked_count), jsonb_build_object('season_id', v_season.id, 'revoked_count', v_revoked_count));
+  RETURN jsonb_build_object('season_id', v_season.id, 'revoked_count', v_revoked_count);
+END; $$;
+
+CREATE OR REPLACE FUNCTION public.adm_delete_archived_season(p_season_id INT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT := public.current_user_role();
+  v_season public.seasons;
+BEGIN
+  IF v_uid IS NULL OR v_role <> 'adm' THEN RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY'; END IF;
+  SELECT * INTO v_season FROM public.seasons WHERE id = p_season_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'NO_ACTIVE_SEASON'; END IF;
+  IF v_season.is_active THEN RAISE EXCEPTION 'SEASON_IS_ACTIVE'; END IF;
+  DELETE FROM public.votes WHERE season_id = p_season_id;
+  DELETE FROM public.seasons WHERE id = p_season_id;
+  PERFORM public.log_admin_action(v_uid, 'season_deleted', format('Excluiu temporada arquivada "%s" do Hall da Fama', v_season.name), jsonb_build_object('deleted_season_id', p_season_id));
+  RETURN jsonb_build_object('deleted_id', p_season_id);
+END; $$;
+
+CREATE OR REPLACE FUNCTION public.adm_update_member_profile(p_member_id UUID, p_name TEXT, p_clear_avatar BOOLEAN DEFAULT FALSE)
+RETURNS public.profiles LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT := public.current_user_role();
+  v_clean TEXT := trim(coalesce(p_name, ''));
+  v_old public.profiles;
+  v_updated public.profiles;
+BEGIN
+  IF v_uid IS NULL OR v_role <> 'adm' THEN RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY'; END IF;
+  IF char_length(v_clean) < 2 OR char_length(v_clean) > 40 THEN RAISE EXCEPTION 'INVALID_ADJUSTMENT'; END IF;
+  SELECT * INTO v_old FROM public.profiles WHERE id = p_member_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'INVALID_TARGET'; END IF;
+  UPDATE public.profiles SET name = v_clean, avatar_url = CASE WHEN p_clear_avatar THEN NULL ELSE avatar_url END WHERE id = p_member_id RETURNING * INTO v_updated;
+  PERFORM public.log_admin_action(v_uid, 'member_profile_updated', format('Perfil de %s atualizado para "%s"%s', v_old.name, v_updated.name, CASE WHEN p_clear_avatar THEN ' (foto removida)' ELSE '' END), jsonb_build_object('member_id', p_member_id, 'clear_avatar', p_clear_avatar));
+  RETURN v_updated;
+END; $$;
+
+CREATE OR REPLACE FUNCTION public.adm_set_member_mute(p_member_id UUID, p_minutes INT)
+RETURNS public.profiles LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT := public.current_user_role();
+  v_until TIMESTAMPTZ;
+  v_updated public.profiles;
+BEGIN
+  IF v_uid IS NULL OR v_role <> 'adm' THEN RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY'; END IF;
+  IF p_minutes IS NULL OR p_minutes < 0 OR p_minutes > 10080 THEN RAISE EXCEPTION 'INVALID_ADJUSTMENT'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = p_member_id) THEN RAISE EXCEPTION 'INVALID_TARGET'; END IF;
+  v_until := CASE WHEN p_minutes = 0 THEN NULL ELSE NOW() + make_interval(mins => p_minutes) END;
+  UPDATE public.profiles SET voting_muted_until = v_until WHERE id = p_member_id RETURNING * INTO v_updated;
+  PERFORM public.log_admin_action(v_uid, CASE WHEN p_minutes = 0 THEN 'member_unmuted' ELSE 'member_muted' END, CASE WHEN p_minutes = 0 THEN format('Removeu castigo de votação de %s', v_updated.name) ELSE format('Silenciou %s na votação por %s min', v_updated.name, p_minutes) END, jsonb_build_object('member_id', p_member_id, 'minutes', p_minutes));
+  RETURN v_updated;
+END; $$;
+
+CREATE OR REPLACE FUNCTION public.adm_reset_cooldown(p_member_id UUID DEFAULT NULL)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT := public.current_user_role();
+  v_now TIMESTAMPTZ := NOW();
+  v_member_name TEXT;
+BEGIN
+  IF v_uid IS NULL OR v_role <> 'adm' THEN RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY'; END IF;
+  IF p_member_id IS NULL THEN
+    UPDATE public.app_settings SET global_cooldown_reset_at = v_now WHERE id = 1;
+    PERFORM public.log_admin_action(v_uid, 'cooldown_reset_global', 'Resetou o cooldown de votação para todo o grupo', jsonb_build_object('scope', 'global', 'reset_at', v_now));
+    RETURN jsonb_build_object('scope', 'global', 'reset_at', v_now);
+  END IF;
+  UPDATE public.profiles SET cooldown_reset_at = v_now WHERE id = p_member_id RETURNING name INTO v_member_name;
+  IF NOT FOUND THEN RAISE EXCEPTION 'INVALID_TARGET'; END IF;
+  PERFORM public.log_admin_action(v_uid, 'cooldown_reset_member', format('Resetou cooldown de votação de %s', v_member_name), jsonb_build_object('scope', 'member', 'member_id', p_member_id, 'reset_at', v_now));
+  RETURN jsonb_build_object('scope', 'member', 'reset_at', v_now);
+END; $$;
+
+CREATE OR REPLACE FUNCTION public.adm_reset_member_password(p_member_id UUID, p_new_password TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, auth AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT := public.current_user_role();
+  v_member_name TEXT;
+BEGIN
+  IF v_uid IS NULL OR v_role <> 'adm' THEN RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY'; END IF;
+  IF char_length(coalesce(p_new_password, '')) < 6 THEN RAISE EXCEPTION 'PASSWORD_TOO_SHORT'; END IF;
+  SELECT name INTO v_member_name FROM public.profiles WHERE id = p_member_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'INVALID_TARGET'; END IF;
+  UPDATE auth.users SET encrypted_password = crypt(p_new_password, gen_salt('bf')), updated_at = NOW() WHERE id = p_member_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'INVALID_TARGET'; END IF;
+  PERFORM public.log_admin_action(v_uid, 'member_password_reset', format('Definiu nova senha temporária para %s', v_member_name), jsonb_build_object('member_id', p_member_id));
+  RETURN jsonb_build_object('updated', TRUE);
+END; $$;
+
+CREATE OR REPLACE FUNCTION public.adm_delete_member(p_member_id UUID)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, auth AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role TEXT := public.current_user_role();
+  v_target public.profiles;
+  v_other_adms INT;
+  v_auth_deleted BOOLEAN := FALSE;
+BEGIN
+  IF v_uid IS NULL OR v_role <> 'adm' THEN RAISE EXCEPTION 'FORBIDDEN_ADM_ONLY'; END IF;
+  IF p_member_id = v_uid THEN RAISE EXCEPTION 'CANNOT_DELETE_SELF'; END IF;
+  SELECT * INTO v_target FROM public.profiles WHERE id = p_member_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'INVALID_TARGET'; END IF;
+  IF v_target.role = 'adm' AND v_target.is_active THEN
+    SELECT COUNT(*) INTO v_other_adms FROM public.profiles WHERE id <> p_member_id AND role = 'adm' AND is_active = TRUE;
+    IF v_other_adms = 0 THEN RAISE EXCEPTION 'LAST_ADM_REQUIRED'; END IF;
+  END IF;
+  UPDATE public.votes SET revoked_by = NULL WHERE revoked_by = p_member_id;
+  DELETE FROM public.votes WHERE voter_id = p_member_id OR target_id = p_member_id;
+  DELETE FROM public.profiles WHERE id = p_member_id;
+  DELETE FROM auth.users WHERE id = p_member_id;
+  v_auth_deleted := FOUND;
+  PERFORM public.log_admin_action(v_uid, 'member_deleted', format('Excluiu permanentemente a conta de %s', v_target.name), jsonb_build_object('deleted_member_id', p_member_id, 'deleted_name', v_target.name));
+  RETURN jsonb_build_object('deleted_id', p_member_id, 'auth_deleted', v_auth_deleted);
+END; $$;
+
 -- ----------------------------------------------------------------------------
 -- 5. ROW LEVEL SECURITY (RLS) E PERMISSÕES
 -- ----------------------------------------------------------------------------
@@ -833,6 +1260,7 @@ ALTER TABLE public.seasons ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.public_app_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.admin_audit_logs ENABLE ROW LEVEL SECURITY;
 
 -- profiles: leitura para membros ativos (e próprio perfil); UPDATE próprio ou ADM
 CREATE POLICY "profiles_select_authenticated"
@@ -846,7 +1274,7 @@ CREATE POLICY "profiles_update_self_or_adm"
   USING (id = auth.uid() OR public.current_user_role() = 'adm')
   WITH CHECK (id = auth.uid() OR public.current_user_role() = 'adm');
 
--- seasons: somente leitura para membros ativos (mutação apenas via adm_close_season)
+-- seasons: somente leitura para membros ativos (mutação apenas via RPCs ADM)
 CREATE POLICY "seasons_select_members"
   ON public.seasons FOR SELECT
   TO authenticated
@@ -876,15 +1304,22 @@ CREATE POLICY "votes_select_members"
   TO authenticated
   USING (public.is_active_member());
 
+-- admin_audit_logs: leitura restrita a ADM e Co-ADM
+CREATE POLICY "admin_audit_logs_select_adm"
+  ON public.admin_audit_logs FOR SELECT
+  TO authenticated
+  USING (public.current_user_role() IN ('adm', 'co_adm'));
+
 -- Permissões mínimas de tabela (RLS controla linha a linha)
 GRANT USAGE ON SCHEMA public TO authenticated;
-REVOKE ALL ON public.profiles, public.seasons, public.app_settings, public.public_app_settings, public.votes FROM anon, authenticated;
+REVOKE ALL ON public.profiles, public.seasons, public.app_settings, public.public_app_settings, public.votes, public.admin_audit_logs FROM anon, authenticated;
 
 GRANT SELECT, UPDATE ON public.profiles TO authenticated;
 GRANT SELECT ON public.seasons TO authenticated;
 GRANT SELECT, UPDATE ON public.app_settings TO authenticated;
 GRANT SELECT ON public.public_app_settings TO authenticated;
 GRANT SELECT ON public.votes TO authenticated;
+GRANT SELECT ON public.admin_audit_logs TO authenticated;
 
 -- Permissões explícitas nas RPCs
 REVOKE ALL ON FUNCTION public.complete_onboarding_with_invite(TEXT, TEXT, TEXT) FROM PUBLIC;
@@ -894,6 +1329,15 @@ REVOKE ALL ON FUNCTION public.undo_own_vote(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.adm_revoke_vote(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.adm_close_season(TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.get_my_season_stats(INT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.adm_adjust_score(UUID, INT, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.adm_rename_active_season(TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.adm_reset_active_season() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.adm_delete_archived_season(INT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.adm_update_member_profile(UUID, TEXT, BOOLEAN) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.adm_set_member_mute(UUID, INT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.adm_reset_cooldown(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.adm_reset_member_password(UUID, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.adm_delete_member(UUID) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION public.complete_onboarding_with_invite(TEXT, TEXT, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_season_leaderboard(INT) TO authenticated;
@@ -902,6 +1346,15 @@ GRANT EXECUTE ON FUNCTION public.undo_own_vote(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.adm_revoke_vote(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.adm_close_season(TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_my_season_stats(INT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.adm_adjust_score(UUID, INT, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.adm_rename_active_season(TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.adm_reset_active_season() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.adm_delete_archived_season(INT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.adm_update_member_profile(UUID, TEXT, BOOLEAN) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.adm_set_member_mute(UUID, INT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.adm_reset_cooldown(UUID) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.adm_reset_member_password(UUID, TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.adm_delete_member(UUID) TO authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 6. STORAGE (AVATARES) + REALTIME + SEED INICIAL
@@ -951,6 +1404,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.votes;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.public_app_settings;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.seasons;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.profiles;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.admin_audit_logs;
 
 -- Seed idempotente inicial (troque 'CRIAS2026' no Painel ADM após o primeiro acesso)
 INSERT INTO public.app_settings (id, group_name, invite_code)

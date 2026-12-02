@@ -10,6 +10,7 @@ import {
   MessageSquareQuote,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
@@ -205,6 +206,7 @@ export function ActivityFeedClient({
       groupName={settings.group_name}
       seasonName={season.name}
       votingLocked={settings.voting_locked}
+      doublePointsActive={settings.double_points_active}
       showAdminShortcut={isModerator}
       realtimeStatus={realtimeStatus}
     >
@@ -350,27 +352,57 @@ export function ActivityFeedClient({
                     />
 
                     <div className="min-w-0">
-                      <p className="text-sm leading-snug text-zinc-200">
-                        <strong className="font-semibold text-zinc-50">
-                          {voterName}
-                        </strong>{" "}
-                        deu{" "}
-                        <span
-                          className={`tabular-nums inline-flex items-center rounded-lg px-1.5 py-0.5 text-xs font-bold ${
-                            vote.is_revoked ? "line-through" : ""
-                          }`}
-                          style={{
-                            color: scoreColor,
-                            backgroundColor: `${scoreColor}20`,
-                          }}
-                        >
-                          {formattedScore}
-                        </span>{" "}
-                        para{" "}
-                        <strong className="font-semibold text-zinc-50">
-                          {targetName}
-                        </strong>
-                      </p>
+                      {vote.is_adm_adjustment ? (
+                        <div className="space-y-1">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
+                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                            Ajuste ADM
+                          </span>
+                          <p className="text-sm leading-snug text-zinc-200">
+                            <strong className="font-semibold text-zinc-50">
+                              {voterName}
+                            </strong>{" "}
+                            aplicou{" "}
+                            <span
+                              className={`tabular-nums inline-flex items-center rounded-lg px-1.5 py-0.5 text-xs font-bold ${
+                                vote.is_revoked ? "line-through" : ""
+                              }`}
+                              style={{
+                                color: scoreColor,
+                                backgroundColor: `${scoreColor}20`,
+                              }}
+                            >
+                              {formattedScore}
+                            </span>{" "}
+                            em{" "}
+                            <strong className="font-semibold text-zinc-50">
+                              {targetName}
+                            </strong>
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-sm leading-snug text-zinc-200">
+                          <strong className="font-semibold text-zinc-50">
+                            {voterName}
+                          </strong>{" "}
+                          deu{" "}
+                          <span
+                            className={`tabular-nums inline-flex items-center rounded-lg px-1.5 py-0.5 text-xs font-bold ${
+                              vote.is_revoked ? "line-through" : ""
+                            }`}
+                            style={{
+                              color: scoreColor,
+                              backgroundColor: `${scoreColor}20`,
+                            }}
+                          >
+                            {formattedScore}
+                          </span>{" "}
+                          para{" "}
+                          <strong className="font-semibold text-zinc-50">
+                            {targetName}
+                          </strong>
+                        </p>
+                      )}
 
                       {vote.note && (
                         <p className="mt-1.5 inline-flex max-w-full items-start gap-1.5 rounded-xl border border-white/8 bg-zinc-950/70 px-2.5 py-1.5 text-xs text-zinc-300">
@@ -390,7 +422,9 @@ export function ActivityFeedClient({
                           <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-zinc-300">
                             {vote.revoked_reason === "self_undo"
                               ? "Desfeito pelo eleitor"
-                              : "Anulado pelo ADM"}
+                              : vote.revoked_reason === "adm_season_reset"
+                                ? "Placar zerado pelo ADM"
+                                : "Anulado pelo ADM"}
                           </span>
                         )}
                       </div>

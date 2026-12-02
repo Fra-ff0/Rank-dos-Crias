@@ -36,6 +36,13 @@ const KNOWN_CODES: RpcErrorCode[] = [
   "FORBIDDEN_PROFILE_FIELD",
   "LAST_ADM_REQUIRED",
   "INVALID_WEIGHTS_JSON",
+  "SIGNUPS_LOCKED",
+  "VOTER_MUTED",
+  "NOTE_REQUIRED_FOR_EXTREME",
+  "INVALID_ADJUSTMENT",
+  "CANNOT_DELETE_SELF",
+  "SEASON_IS_ACTIVE",
+  "PASSWORD_TOO_SHORT",
 ];
 
 function extractDetailsJson(details?: string | null): Record<string, unknown> | null {
@@ -119,6 +126,29 @@ export function parseRpcError(err: unknown): ParsedRpcError {
     case "SEASON_ALREADY_CLOSED":
     case "NO_ACTIVE_SEASON":
       return { code: detectedCode, message: "Não há temporada ativa no momento." };
+    case "SIGNUPS_LOCKED":
+      return { code: detectedCode, message: "Novos cadastros estão travados pelo ADM no momento." };
+    case "VOTER_MUTED":
+      return {
+        code: detectedCode,
+        remainingSeconds,
+        message: remainingSeconds
+          ? `Você está de castigo na votação por mais ${formatRemainingSeconds(remainingSeconds)}.`
+          : "Você está temporariamente silenciado na votação pelo ADM.",
+      };
+    case "NOTE_REQUIRED_FOR_EXTREME":
+      return {
+        code: detectedCode,
+        message: "O ADM exige um motivo escrito para notas extremas.",
+      };
+    case "INVALID_ADJUSTMENT":
+      return { code: detectedCode, message: "Dados inválidos. Verifique os valores e tente novamente." };
+    case "CANNOT_DELETE_SELF":
+      return { code: detectedCode, message: "Você não pode excluir a própria conta de ADM." };
+    case "SEASON_IS_ACTIVE":
+      return { code: detectedCode, message: "Não é possível excluir uma temporada que está ativa." };
+    case "PASSWORD_TOO_SHORT":
+      return { code: detectedCode, message: "A senha temporária precisa ter pelo menos 6 caracteres." };
     default:
       return {
         code: detectedCode,

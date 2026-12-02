@@ -40,6 +40,12 @@ async function loadInitialRankingData() {
     cooldown_seconds: 180,
     daily_extreme_limit: 0,
     voting_locked: false,
+    double_points_active: false,
+    signups_locked: false,
+    allow_negative_scores: false,
+    require_note_on_extreme: false,
+    announcement_text: null,
+    global_cooldown_reset_at: null,
     updated_at: serverNowIso,
   };
 
@@ -52,9 +58,15 @@ async function loadInitialRankingData() {
     final_standings_json: null,
   };
 
-  const lookbackIso = new Date(
-    nowMs - Math.max(settings.cooldown_seconds, 60) * 1000
-  ).toISOString();
+  const baseLookbackMs = nowMs - Math.max(settings.cooldown_seconds, 60) * 1000;
+  const globalResetMs = settings.global_cooldown_reset_at
+    ? new Date(settings.global_cooldown_reset_at).getTime()
+    : 0;
+  const userResetMs = profile.cooldown_reset_at
+    ? new Date(profile.cooldown_reset_at).getTime()
+    : 0;
+  const effectiveLookbackMs = Math.max(baseLookbackMs, globalResetMs, userResetMs);
+  const lookbackIso = new Date(effectiveLookbackMs).toISOString();
 
   const [leaderboardRes, recentVotesRes, castCountRes, myStatsRes] =
     await Promise.all([
@@ -64,7 +76,8 @@ async function loadInitialRankingData() {
         .select("target_id, created_at")
         .eq("voter_id", profile.id)
         .eq("is_revoked", false)
-        .gte("created_at", lookbackIso)
+        .eq("is_adm_adjustment", false)
+        .gt("created_at", lookbackIso)
         .order("created_at", { ascending: false }),
       supabase
         .from("votes")

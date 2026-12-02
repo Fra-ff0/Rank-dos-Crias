@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Lock, ShieldCheck } from "lucide-react";
+import { Lock, ShieldCheck, Zap } from "lucide-react";
 import { ResenhometroLogo } from "@/components/ui/ResenhometroLogo";
 import type { RealtimeConnectionStatus } from "@/hooks/useRealtimeRanking";
 
@@ -10,6 +10,7 @@ interface TopHeaderProps {
   groupName?: string;
   seasonName?: string;
   votingLocked?: boolean;
+  doublePointsActive?: boolean;
   showAdminShortcut?: boolean;
   realtimeStatus?: RealtimeConnectionStatus;
 }
@@ -18,6 +19,7 @@ export function TopHeader({
   groupName = "RESENHOMETRO",
   seasonName = "Temporada 1",
   votingLocked = false,
+  doublePointsActive = false,
   showAdminShortcut = false,
   realtimeStatus = "live",
 }: TopHeaderProps) {
@@ -80,6 +82,15 @@ export function TopHeader({
           <span className="inline-flex items-center justify-center gap-1.5">
             <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             Votações pausadas temporariamente pelo ADM
+          </span>
+        </div>
+      )}
+
+      {doublePointsActive && (
+        <div className="border-t border-emerald-500/30 bg-emerald-500/15 px-4 py-2 text-center text-xs font-semibold text-emerald-200">
+          <span className="inline-flex items-center justify-center gap-1.5">
+            <Zap className="h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+            Modo Resenha em Dobro ativo (2× nos votos)
           </span>
         </div>
       )}

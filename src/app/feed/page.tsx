@@ -40,6 +40,12 @@ async function loadFeedData() {
     cooldown_seconds: 180,
     daily_extreme_limit: 0,
     voting_locked: false,
+    double_points_active: false,
+    signups_locked: false,
+    allow_negative_scores: false,
+    require_note_on_extreme: false,
+    announcement_text: null,
+    global_cooldown_reset_at: null,
     updated_at: serverNowIso,
   };
 

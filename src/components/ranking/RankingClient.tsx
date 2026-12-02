@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Crown,
   KeyRound,
+  Lock,
+  Megaphone,
   RefreshCw,
   Share2,
   Users,
@@ -88,6 +90,21 @@ export function RankingClient({
   const [refreshing, setRefreshing] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [pullDistance, setPullDistance] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.parse(initialServerNow));
+
+  const mutedUntilMs = myProfile.voting_muted_until
+    ? Date.parse(myProfile.voting_muted_until)
+    : 0;
+  const mutedRemainingSeconds =
+    mutedUntilMs > nowMs ? Math.ceil((mutedUntilMs - nowMs) / 1000) : 0;
+
+  useEffect(() => {
+    if (!mutedUntilMs || mutedRemainingSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [mutedUntilMs, mutedRemainingSeconds]);
 
   const activeVoteRef = useRef<ActivePendingVote | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -174,12 +191,22 @@ export function RankingClient({
 
     const nextSettings = settingsRes.data ?? settings;
     const nextSeason = seasonRes.data ?? season;
+    const nextProfile = profileRes.data ?? myProfile;
 
     if (settingsRes.data) setSettings(settingsRes.data);
     if (seasonRes.data) setSeason(seasonRes.data);
+    if (profileRes.data) setMyProfile(profileRes.data);
 
+    const baseLookbackMs =
+      Date.now() - Math.max(nextSettings.cooldown_seconds, 60) * 1000;
+    const globalResetMs = nextSettings.global_cooldown_reset_at
+      ? new Date(nextSettings.global_cooldown_reset_at).getTime()
+      : 0;
+    const userResetMs = nextProfile.cooldown_reset_at
+      ? new Date(nextProfile.cooldown_reset_at).getTime()
+      : 0;
     const lookbackIso = new Date(
-      Date.now() - Math.max(nextSettings.cooldown_seconds, 60) * 1000
+      Math.max(baseLookbackMs, globalResetMs, userResetMs)
     ).toISOString();
 
     const [lbRes, recentVotesRes, castCountRes, statsRes] = await Promise.all([
@@ -189,14 +216,16 @@ export function RankingClient({
         .select("target_id, created_at")
         .eq("voter_id", currentUserProfile.id)
         .eq("is_revoked", false)
-        .gte("created_at", lookbackIso)
+        .eq("is_adm_adjustment", false)
+        .gt("created_at", lookbackIso)
         .order("created_at", { ascending: false }),
       supabase
         .from("votes")
         .select("id", { count: "exact", head: true })
         .eq("season_id", nextSeason.id)
         .eq("voter_id", currentUserProfile.id)
-        .eq("is_revoked", false),
+        .eq("is_revoked", false)
+        .eq("is_adm_adjustment", false),
       supabase.rpc("get_my_season_stats", { p_season_id: nextSeason.id }),
     ]);
 
@@ -223,6 +252,7 @@ export function RankingClient({
   }, [
     checkLeaderTransition,
     currentUserProfile.id,
+    myProfile,
     rehydrateFromVotes,
     season,
     settings,
@@ -309,6 +339,14 @@ export function RankingClient({
         return;
       }
 
+      if (mutedRemainingSeconds > 0) {
+        triggerHaptic(15);
+        showErrorBanner(
+          `Você está de castigo na votação por mais ${formatRemainingSeconds(mutedRemainingSeconds)}.`
+        );
+        return;
+      }
+
       if (settings.voting_locked) {
         triggerHaptic(15);
         showErrorBanner("As votações estão pausadas pelo ADM no momento.");
@@ -329,6 +367,7 @@ export function RankingClient({
     [
       currentUserProfile.id,
       getRemainingSeconds,
+      mutedRemainingSeconds,
       settings.voting_locked,
       showErrorBanner,
       syncAll,
@@ -349,7 +388,9 @@ export function RankingClient({
             item.profile_id === targetId
               ? {
                   ...item,
-                  total_score: Math.max(0, nextScore),
+                  total_score: settings.allow_negative_scores
+                    ? nextScore
+                    : Math.max(0, nextScore),
                   max_votes_received: Math.max(0, item.max_votes_received + deltaMax),
                   min_votes_received: Math.max(0, item.min_votes_received + deltaMin),
                   total_votes_received: Math.max(
@@ -364,7 +405,7 @@ export function RankingClient({
         return sorted;
       });
     },
-    [checkLeaderTransition]
+    [checkLeaderTransition, settings.allow_negative_scores]
   );
 
   const executeUndoRpc = useCallback(
@@ -417,16 +458,22 @@ export function RankingClient({
       const deltaMin =
         maxWeightVal !== minWeightVal && weight.value === minWeightVal ? 1 : 0;
       const isExtreme = deltaMax === 1 || deltaMin === 1;
+      const effectiveValue = settings.double_points_active
+        ? weight.value * 2
+        : weight.value;
       const clientKey = `${target.profile_id}-${Date.now()}`;
       const previousScore = target.total_score;
-      const nextScore = Math.max(0, previousScore + weight.value);
+      const rawNextScore = previousScore + effectiveValue;
+      const nextScore = settings.allow_negative_scores
+        ? rawNextScore
+        : Math.max(0, rawNextScore);
 
       // 1. Feedback tátil + fecha Bottom Sheet imediatamente
       triggerHaptic(25);
       setSelectedTarget(null);
       setFeedbackError(null);
 
-      // 2. Atualização otimista do placar (piso 0) + pulso visual + cooldown local
+      // 2. Atualização otimista do placar + pulso visual + cooldown local
       applyOptimisticUpdate(target.profile_id, nextScore, deltaMax, deltaMin, 1);
       setVotesCastCount((c) => c + 1);
       if (isExtreme) {
@@ -456,8 +503,8 @@ export function RankingClient({
       setUndoToast({
         clientKey,
         targetName: target.name,
-        label: weight.label,
-        value: weight.value,
+        label: settings.double_points_active ? `${weight.label} (2×)` : weight.label,
+        value: effectiveValue,
         color: weight.color,
       });
       undoTimerRef.current = setTimeout(() => {
@@ -533,7 +580,9 @@ export function RankingClient({
       selectedTarget,
       setTargetCooldown,
       setTargetCooldownSeconds,
+      settings.allow_negative_scores,
       settings.cooldown_seconds,
+      settings.double_points_active,
       showErrorBanner,
       syncAll,
       triggerScorePulse,
@@ -568,11 +617,14 @@ export function RankingClient({
   const isAdmOrCoAdm =
     myProfile.role === "adm" || myProfile.role === "co_adm";
 
+  const announcement = settings.announcement_text?.trim() ?? "";
+
   return (
     <AppShell
       groupName={settings.group_name}
       seasonName={season.name}
       votingLocked={settings.voting_locked}
+      doublePointsActive={settings.double_points_active}
       showAdminShortcut={isAdmOrCoAdm}
       realtimeStatus={realtimeStatus}
     >
@@ -591,6 +643,36 @@ export function RankingClient({
             />
             <span>
               {pullDistance >= 52 ? "Solte para atualizar" : "Puxe para atualizar"}
+            </span>
+          </div>
+        )}
+
+        {/* Mural / Aviso fixo do ADM */}
+        {announcement && (
+          <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-400/30 bg-emerald-500/12 px-3.5 py-2.5 text-xs text-emerald-100">
+            <Megaphone
+              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                Mural do ADM
+              </p>
+              <p className="mt-0.5 leading-snug break-words">{announcement}</p>
+            </div>
+          </div>
+        )}
+
+        {/* Alerta de castigo ativo */}
+        {mutedRemainingSeconds > 0 && (
+          <div
+            role="status"
+            className="flex items-center gap-2.5 rounded-2xl border border-red-500/30 bg-red-500/15 px-3.5 py-2.5 text-xs font-medium text-red-200"
+          >
+            <Lock className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+            <span className="tabular-nums">
+              Você está de castigo na votação por mais{" "}
+              <strong>{formatRemainingSeconds(mutedRemainingSeconds)}</strong>.
             </span>
           </div>
         )}
@@ -716,6 +798,9 @@ export function RankingClient({
         target={selectedTarget}
         weights={weights}
         votingLocked={settings.voting_locked}
+        doublePointsActive={settings.double_points_active}
+        requireNoteOnExtreme={settings.require_note_on_extreme}
+        mutedRemainingSeconds={mutedRemainingSeconds}
         dailyExtremeLimit={settings.daily_extreme_limit}
         todayExtremesUsed={todayExtremesUsed}
         onClose={() => setSelectedTarget(null)}

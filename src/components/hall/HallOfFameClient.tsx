@@ -54,6 +54,7 @@ export function HallOfFameClient({
       groupName={settings.group_name}
       seasonName={activeSeason.name}
       votingLocked={settings.voting_locked}
+      doublePointsActive={settings.double_points_active}
       showAdminShortcut={isModerator}
       realtimeStatus={realtimeStatus}
     >
