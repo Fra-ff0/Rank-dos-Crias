@@ -1094,19 +1094,24 @@ BEGIN
     AND v.extreme_type IS NOT NULL
     AND (v.created_at AT TIME ZONE 'America/Sao_Paulo')::date = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date;
 
-  -- Contagem de conquistas permanentes no Hall da Fama
+  -- Contagem de conquistas permanentes no Hall da Fama (sem subquery dentro de FILTER)
   SELECT
-    COUNT(*) FILTER (WHERE s.final_standings_json->'podium'->0->>'profile_id' = p_target_id::text)::INT,
-    COUNT(*) FILTER (
-      WHERE EXISTS (
-        SELECT 1 FROM jsonb_array_elements(COALESCE(s.final_standings_json->'podium', '[]'::jsonb)) elem
-        WHERE elem->>'profile_id' = p_target_id::text
-      )
-    )::INT,
-    COUNT(*) FILTER (WHERE s.final_standings_json->'lanterna'->>'profile_id' = p_target_id::text)::INT
+    COALESCE(COUNT(*) FILTER (WHERE hall_stats.is_champ), 0)::INT,
+    COALESCE(COUNT(*) FILTER (WHERE hall_stats.is_podium), 0)::INT,
+    COALESCE(COUNT(*) FILTER (WHERE hall_stats.is_lanterna), 0)::INT
   INTO v_season_champ_count, v_season_podium_count, v_season_lanterna_count
-  FROM public.seasons s
-  WHERE s.is_active = FALSE AND s.final_standings_json IS NOT NULL;
+  FROM (
+    SELECT
+      (s.final_standings_json->'podium'->0->>'profile_id' = p_target_id::text) AS is_champ,
+      EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements(COALESCE(s.final_standings_json->'podium', '[]'::jsonb)) elem
+        WHERE elem->>'profile_id' = p_target_id::text
+      ) AS is_podium,
+      (s.final_standings_json->'lanterna'->>'profile_id' = p_target_id::text) AS is_lanterna
+    FROM public.seasons s
+    WHERE s.is_active = FALSE AND s.final_standings_json IS NOT NULL
+  ) hall_stats;
 
   -- Posição e extremos na temporada atual
   SELECT lb.rank_position, lb.total_score, lb.max_votes_received::INT, lb.min_votes_received::INT
@@ -1321,7 +1326,7 @@ BEGIN
       AND v.is_revoked = FALSE
       AND v.is_adm_adjustment = FALSE
       AND v.created_at >= v_since
-    GROUP BY v.id, v.label, v.value, v.note, voter.name, target.name
+    GROUP BY v.id, v.label, v.value, v.note, voter.name, target.name, v.created_at
     ORDER BY
       (v.note IS NOT NULL) DESC,
       COUNT(vl.user_id) DESC,
@@ -1360,3 +1365,5 @@ GRANT EXECUTE ON FUNCTION public.adm_revoke_badge(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.mark_notifications_read(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_member_profile_stats(UUID, INT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_weekly_summary() TO authenticated;
+
+NOTIFY pgrst, 'reload schema';

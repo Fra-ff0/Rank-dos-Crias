@@ -1586,10 +1586,22 @@ BEGIN
   SELECT COUNT(*)::INT INTO v_today_extremes FROM public.votes v
   WHERE v.voter_id = p_target_id AND v.is_revoked = FALSE AND v.is_adm_adjustment = FALSE AND v.extreme_type IS NOT NULL
     AND (v.created_at AT TIME ZONE 'America/Sao_Paulo')::date = (NOW() AT TIME ZONE 'America/Sao_Paulo')::date;
-  SELECT COUNT(*) FILTER (WHERE s.final_standings_json->'podium'->0->>'profile_id' = p_target_id::text)::INT,
-    COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(s.final_standings_json->'podium', '[]'::jsonb)) elem WHERE elem->>'profile_id' = p_target_id::text))::INT,
-    COUNT(*) FILTER (WHERE s.final_standings_json->'lanterna'->>'profile_id' = p_target_id::text)::INT
-  INTO v_season_champ_count, v_season_podium_count, v_season_lanterna_count FROM public.seasons s WHERE s.is_active = FALSE AND s.final_standings_json IS NOT NULL;
+  SELECT
+    COALESCE(COUNT(*) FILTER (WHERE hall_stats.is_champ), 0)::INT,
+    COALESCE(COUNT(*) FILTER (WHERE hall_stats.is_podium), 0)::INT,
+    COALESCE(COUNT(*) FILTER (WHERE hall_stats.is_lanterna), 0)::INT
+  INTO v_season_champ_count, v_season_podium_count, v_season_lanterna_count
+  FROM (
+    SELECT
+      (s.final_standings_json->'podium'->0->>'profile_id' = p_target_id::text) AS is_champ,
+      EXISTS (
+        SELECT 1 FROM jsonb_array_elements(COALESCE(s.final_standings_json->'podium', '[]'::jsonb)) elem
+        WHERE elem->>'profile_id' = p_target_id::text
+      ) AS is_podium,
+      (s.final_standings_json->'lanterna'->>'profile_id' = p_target_id::text) AS is_lanterna
+    FROM public.seasons s
+    WHERE s.is_active = FALSE AND s.final_standings_json IS NOT NULL
+  ) hall_stats;
   SELECT lb.rank_position, lb.total_score, lb.max_votes_received::INT, lb.min_votes_received::INT
   INTO v_current_rank, v_current_score, v_max_received_season, v_min_received_season FROM public.get_season_leaderboard(v_season_id) lb WHERE lb.profile_id = p_target_id;
   IF v_season_champ_count > 0 THEN v_auto_badges := v_auto_badges || jsonb_build_object('key','season_champion','title',CASE WHEN v_season_champ_count > 1 THEN format('Campeão (%sx)', v_season_champ_count) ELSE 'Campeão de Temporada' END,'description','Terminou uma temporada em 1º lugar no Hall da Fama','tier','gold','icon','crown','count',v_season_champ_count); END IF;
@@ -1641,7 +1653,7 @@ BEGIN
     SELECT v.id, v.label, v.value, v.note, COALESCE(voter.name, 'Cria') AS voter_name, COALESCE(target.name, 'Cria') AS target_name, COUNT(vl.user_id)::INT AS likes_count
     FROM public.votes v LEFT JOIN public.profiles voter ON voter.id = v.voter_id LEFT JOIN public.profiles target ON target.id = v.target_id LEFT JOIN public.vote_likes vl ON vl.vote_id = v.id
     WHERE (v_season.id IS NULL OR v.season_id = v_season.id) AND v.is_revoked = FALSE AND v.is_adm_adjustment = FALSE AND v.created_at >= v_since
-    GROUP BY v.id, v.label, v.value, v.note, voter.name, target.name
+    GROUP BY v.id, v.label, v.value, v.note, voter.name, target.name, v.created_at
     ORDER BY (v.note IS NOT NULL) DESC, COUNT(vl.user_id) DESC, ABS(v.value) DESC, v.created_at DESC LIMIT 1
   ) sub;
   RETURN jsonb_build_object('period_start', v_since, 'period_end', NOW(), 'season_name', COALESCE(v_season.name, 'Temporada Atual'), 'total_votes', v_total_votes, 'mvp', v_mvp, 'lanterna', v_lanterna, 'top_voter', v_top_voter, 'top_quote', v_top_quote, 'top3_week', COALESCE(v_top3_week, '[]'::jsonb));

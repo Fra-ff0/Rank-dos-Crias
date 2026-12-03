@@ -150,6 +150,16 @@ export function parseRpcError(err: unknown): ParsedRpcError {
     case "PASSWORD_TOO_SHORT":
       return { code: detectedCode, message: "A senha temporária precisa ter pelo menos 6 caracteres." };
     default:
+      if (
+        rawMessage.includes("Could not find the function") ||
+        rawMessage.includes("schema cache")
+      ) {
+        return {
+          code: detectedCode,
+          message:
+            "Função ainda não atualizada no banco de dados. Execute a migration mais recente no Supabase SQL Editor.",
+        };
+      }
       return {
         code: detectedCode,
         message: "Não foi possível concluir a ação. Tente novamente.",

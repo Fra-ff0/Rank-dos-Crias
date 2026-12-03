@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Trophy,
   Users,
+  X,
 } from "lucide-react";
 import { AdminAuditTab } from "@/components/admin/AdminAuditTab";
 import { AdminMembersTab } from "@/components/admin/AdminMembersTab";
@@ -111,6 +112,11 @@ export function AdminPanelClient({
   const showBanner = useCallback(
     (type: "success" | "error", text: string) => {
       setBanner({ type, text });
+      if (type === "success") {
+        setTimeout(() => {
+          setBanner((curr) => (curr?.text === text ? null : curr));
+        }, 4500);
+      }
     },
     []
   );
@@ -713,21 +719,35 @@ export function AdminPanelClient({
           {banner && (
             <motion.div
               role={banner.type === "error" ? "alert" : "status"}
-              initial={{ opacity: 0, y: -8 }}
+              initial={{ opacity: 0, y: -12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className={`flex items-start gap-2.5 rounded-2xl border px-3.5 py-2.5 text-xs font-medium ${
-                banner.type === "error"
-                  ? "border-red-500/30 bg-red-500/15 text-red-200"
-                  : "border-emerald-500/30 bg-emerald-500/15 text-emerald-200"
-              }`}
+              exit={{ opacity: 0, y: -12 }}
+              className="pointer-events-none fixed inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] z-[60] mx-auto max-w-lg px-4"
             >
-              {banner.type === "error" ? (
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
-              ) : (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-              )}
-              <span>{banner.text}</span>
+              <div
+                className={`pointer-events-auto flex items-start justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-xl ${
+                  banner.type === "error"
+                    ? "border-red-500/40 bg-zinc-950/95 text-red-200"
+                    : "border-emerald-500/40 bg-zinc-950/95 text-emerald-200"
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  {banner.type === "error" ? (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+                  )}
+                  <span className="leading-snug">{banner.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBanner(null)}
+                  aria-label="Fechar aviso"
+                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </motion.div>
           )}
         </AnimatePresence>

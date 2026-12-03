@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertCircle,
   Award,
   Flame,
   Loader2,
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 import { BadgesGrid } from "@/components/ranking/BadgesGrid";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { formatRemainingSeconds } from "@/lib/errors";
+import { formatRemainingSeconds, parseRpcError } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/client";
 import { formatRelativeTimePtBR } from "@/lib/time";
 import type {
@@ -44,12 +45,14 @@ export function MemberProfileModal({
   const [statsResult, setStatsResult] = useState<{
     key: string;
     data: MemberProfileStats | null;
-  }>({ key: "", data: null });
+    error: string | null;
+  }>({ key: "", data: null, error: null });
   const [nowMs, setNowMs] = useState(0);
 
   const requestKey = target ? `${target.profile_id}:${seasonId}` : "";
   const loading = Boolean(target) && statsResult.key !== requestKey;
   const stats = statsResult.key === requestKey ? statsResult.data : null;
+  const statsError = statsResult.key === requestKey ? statsResult.error : null;
 
   useEffect(() => {
     if (!target) return;
@@ -58,14 +61,15 @@ export function MemberProfileModal({
 
     const loadStats = async () => {
       const supabase = createClient();
-      const { data } = await supabase.rpc("get_member_profile_stats", {
+      const { data, error } = await supabase.rpc("get_member_profile_stats", {
         p_target_id: target.profile_id,
         p_season_id: seasonId,
       });
       if (!active) return;
       setStatsResult({
         key,
-        data: (data as unknown as MemberProfileStats) ?? null,
+        data: error ? null : ((data as unknown as MemberProfileStats) ?? null),
+        error: error ? parseRpcError(error).message : null,
       });
       setNowMs(Date.now());
     };
@@ -190,6 +194,14 @@ export function MemberProfileModal({
               <div className="flex flex-col items-center justify-center gap-2 py-10 text-zinc-400">
                 <Loader2 className="h-6 w-6 animate-spin text-emerald-400" aria-hidden="true" />
                 <p className="text-xs">Carregando perfil e medalhas...</p>
+              </div>
+            ) : statsError ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-2xl border border-red-500/30 bg-red-500/15 p-3.5 text-xs leading-relaxed text-red-200"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+                <span>{statsError}</span>
               </div>
             ) : (
               <div className="space-y-4">
